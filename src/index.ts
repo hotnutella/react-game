@@ -24,11 +24,20 @@ export type { GameObject } from './reconciler';
 export type { Vector2, GameLoopCallback } from './shared/types';
 
 
-// Global state for the game loop
-let gameLoopCallbacks = new Set<UpdateCallback>();
-let currentDeltaTime = 0;
-let animationFrame: number | null = null;
+export interface RenderOptions {
+  debug?: boolean;
+}
 
+export interface RenderRoot {
+  /** Update the mounted React tree without restarting the game loop. */
+  update(element: React.ReactElement): void;
+  /** Stop rendering and release the React tree, effects, input and adapter. */
+  unmount(): void;
+}
+
+// Input hooks currently use one active adapter. Reject a second root explicitly
+// instead of silently redirecting the first game's input and frame loop.
+let activeRoot: RenderRoot | null = null;
 
 // Function to auto-create layers if not present
 function createLayersWithChildren(children: React.ReactNode, debug: boolean = false): React.ReactNode {
@@ -88,172 +97,123 @@ function createLayersWithChildren(children: React.ReactNode, debug: boolean = fa
   return layerChildren;
 }
 
-// Pure ReactGame render function - replaces ReactDOM.render
-export function render(element: React.ReactElement, canvas: HTMLCanvasElement, options?: { debug?: boolean }) {
-  // Set flag to indicate we're using pure ReactGame render
-  if (typeof window !== 'undefined') {
-    (window as any).__reactGameRender = true;
+// Pure ReactGame render function - replaces ReactDOM.render.
+export function render(
+  element: React.ReactElement,
+  canvas: HTMLCanvasElement,
+  options?: RenderOptions
+): RenderRoot {
+  if (activeRoot) {
+    throw new Error('ReactGame already has an active render root. Call root.unmount() before rendering another game.');
   }
-  
-  // Initialize adapter
+
   const adapter = new CanvasAdapter();
   adapter.initialize(canvas, canvas.width, canvas.height);
   setCurrentAdapter(adapter);
-  
-  // Create game context that provides useGameLoop functionality
-  const gameContext = {
-    addUpdateCallback: (callback: UpdateCallback) => {
-      console.log('Adding update callback to game loop');
-      gameLoopCallbacks.add(callback);
-      return () => {
-        console.log('Removing update callback from game loop');
-        gameLoopCallbacks.delete(callback);
-      };
+
+  const previousRenderFlag = typeof window !== 'undefined'
+    ? (window as any).__reactGameRender
+    : undefined;
+  if (typeof window !== 'undefined') {
+    (window as any).__reactGameRender = true;
+  }
+
+  const callbacks = new Set<UpdateCallback>();
+  let deltaTime = 0;
+  let animationFrame: number | null = null;
+  let mounted = true;
+  let lastTime: number | null = null;
+  let lastFrameTime = 0;
+  const frameInterval = 1000 / 30;
+
+  const context = {
+    addUpdateCallback(callback: UpdateCallback) {
+      if (mounted) callbacks.add(callback);
+      return () => { callbacks.delete(callback); };
     },
-    get deltaTime() {
-      return currentDeltaTime;
-    },
+    get deltaTime() { return deltaTime; },
   };
-  
-  // Process children to add layers if needed
-  const processedChildren = createLayersWithChildren(element, options?.debug || false);
-  
-  // Create the game element with context
-  const gameElement = React.createElement("game", { width: canvas.width, height: canvas.height }, processedChildren);
-  
-  // Create a root game instance to serve as the container
   const rootGameInstance = {
     type: 'game' as const,
     props: { width: canvas.width, height: canvas.height },
     children: [],
-    adapter: adapter,
+    adapter,
   };
-  
-  // Create reconciler container  
   const container = GameReconciler.createContainer(
-    rootGameInstance, // Use the game instance as the root container
-    0,
-    null,
-    false,
-    null,
-    '',
-    console.error,
-    null
+    rootGameInstance, 0, null, false, null, '', console.error, null
   );
-  
-  // Always start game loop for pure ReactGame render
-  // The Game component's game loop only works in React DOM mode
-  if (!animationFrame) {
-    const cleanup = startGameLoop(adapter);
-    
-    // Store cleanup function for potential future use
-    (window as any).__reactGameCleanup = cleanup;
-  }
-  
-  // Wrap element with context provider
-  const wrappedElement = React.createElement(
-    GameLoopContext.Provider,
-    { value: gameContext },
-    gameElement
-  );
-  
-  // Render the element
-  console.log('About to render element with reconciler...');
-  GameReconciler.updateContainer(wrappedElement, container, null, () => {
-    console.log('ReactGame: Rendered successfully');
-  });
-  console.log('Reconciler update completed');
-  
-  return container;
-}
 
-function startGameLoop(adapter: CanvasAdapter) {
-  let lastTime = 0;
-  let isRunning = true;
-  let frameCount = 0;
-  const targetFPS = 30; // Reduce to 30 FPS for now
-  const frameInterval = 1000 / targetFPS;
-  let lastFrameTime = 0;
-  let debugCounter = 0;
-  
-  console.log('Starting game loop...');
-  
-  function gameLoop(currentTime: number) {
-    if (!isRunning) {
-      console.log('Game loop stopped');
-      return;
-    }
-    
-    // Throttle to target FPS
-    if (currentTime - lastFrameTime < frameInterval) {
-      animationFrame = requestAnimationFrame(gameLoop);
-      return;
-    }
-    
-    const deltaTime = lastTime ? (currentTime - lastTime) / 1000 : 0;
-    lastTime = currentTime;
-    lastFrameTime = currentTime;
-    currentDeltaTime = deltaTime;
-    frameCount++;
-    debugCounter++;
-    
-    // Debug logging every 30 frames
-    if (debugCounter % 30 === 0) {
-      console.log(`Frame ${frameCount}, Delta: ${deltaTime.toFixed(3)}s, Callbacks: ${gameLoopCallbacks.size}`);
-    }
-    
-    // Limit update callbacks to reasonable frequency
-    let hasUpdates = false;
-    if (gameLoopCallbacks.size > 0) {
-      if (debugCounter % 30 === 0) {
-        console.log(`Running ${gameLoopCallbacks.size} game loop callbacks`);
+  const root: RenderRoot = {
+    update(nextElement) {
+      if (!mounted) throw new Error('Cannot update an unmounted ReactGame root.');
+      try {
+        const children = createLayersWithChildren(nextElement, options?.debug ?? false);
+        const game = React.createElement('game', {
+          width: canvas.width, height: canvas.height,
+        }, children);
+        GameReconciler.updateContainer(
+          React.createElement(GameLoopContext.Provider, { value: context }, game),
+          container, null, null
+        );
+      } catch (error) {
+        root.unmount();
+        throw error;
       }
-      gameLoopCallbacks.forEach(callback => {
-        try {
-          callback(deltaTime);
-          hasUpdates = true;
-        } catch (error) {
-          console.error('Error in game loop callback:', error);
+    },
+    unmount() {
+      if (!mounted) return;
+      mounted = false;
+      if (animationFrame !== null) {
+        cancelAnimationFrame(animationFrame);
+        animationFrame = null;
+      }
+      try {
+        GameReconciler.updateContainer(null, container, null, null);
+        // Effects own native input listeners and other application resources.
+        // Finish their cleanup before another root can claim the adapter.
+        GameReconciler.flushPassiveEffects();
+      } finally {
+        callbacks.clear();
+        adapter.destroy();
+        setCurrentAdapter(null);
+        activeRoot = null;
+        if (typeof window !== 'undefined') {
+          if (previousRenderFlag === undefined) delete (window as any).__reactGameRender;
+          else (window as any).__reactGameRender = previousRenderFlag;
         }
-      });
-    } else if (debugCounter % 30 === 0) {
-      console.log('No game loop callbacks registered');
-    }
-    
-    // Render every frame for now to see if that's the issue
-    try {
-      adapter.render();
-    } catch (error) {
-      console.error('Error in render:', error);
-      isRunning = false; // Stop if render fails
-      return;
-    }
-    
-    // Give browser more breathing room
-    if (frameCount % 60 === 0) { // Every 2 seconds at 30fps
-      setTimeout(() => {
-        if (isRunning) {
-          animationFrame = requestAnimationFrame(gameLoop);
-        }
-      }, 5); // 5ms break
-    } else {
-      animationFrame = requestAnimationFrame(gameLoop);
-    }
-  }
-  
-  // Clean up any existing animation frame
-  if (animationFrame) {
-    cancelAnimationFrame(animationFrame);
-  }
-  
-  animationFrame = requestAnimationFrame(gameLoop);
-  
-  // Return cleanup function
-  return () => {
-    isRunning = false;
-    if (animationFrame) {
-      cancelAnimationFrame(animationFrame);
-      animationFrame = null;
-    }
+      }
+    },
   };
+
+  function gameLoop(currentTime: number) {
+    animationFrame = null;
+    if (!mounted) return;
+    if (currentTime - lastFrameTime >= frameInterval) {
+      deltaTime = lastTime === null ? 0 : (currentTime - lastTime) / 1000;
+      lastTime = currentTime;
+      lastFrameTime = currentTime;
+      callbacks.forEach(callback => {
+        try { callback(deltaTime); }
+        catch (error) { console.error('Error in game loop callback:', error); }
+      });
+      if (!mounted) return;
+      try { adapter.render(); }
+      catch (error) {
+        console.error('Error in render:', error);
+        root.unmount();
+        return;
+      }
+    }
+    if (mounted) animationFrame = requestAnimationFrame(gameLoop);
+  }
+
+  activeRoot = root;
+  try {
+    root.update(element);
+    animationFrame = requestAnimationFrame(gameLoop);
+  } catch (error) {
+    root.unmount();
+    throw error;
+  }
+  return root;
 }

@@ -44,11 +44,14 @@ export class CanvasAdapter implements RenderAdapter {
   private layers: CanvasLayer[] = [];
   private scene?: CanvasScene; // Keep for backward compatibility
   private textureCache = new Map<string, HTMLImageElement>();
+  private pendingTextureLoads = new Map<HTMLImageElement, (error: Error) => void>();
+  private destroyed = false;
   private lastRenderTime = 0;
   private isDirty = true;
   private lastSceneState?: string;
 
   initialize(canvas: HTMLCanvasElement, width: number, height: number): void {
+    this.destroyed = false;
     this.canvas = canvas;
     this.canvas.width = width;
     this.canvas.height = height;
@@ -64,7 +67,18 @@ export class CanvasAdapter implements RenderAdapter {
   }
 
   destroy(): void {
+    this.destroyed = true;
+    for (const [image, reject] of this.pendingTextureLoads) {
+      image.onload = null;
+      image.onerror = null;
+      image.src = '';
+      reject(new Error('CanvasAdapter was destroyed before its texture loaded.'));
+    }
+    this.pendingTextureLoads.clear();
     this.textureCache.clear();
+    this.layers.length = 0;
+    this.scene = undefined;
+    this.clear();
   }
 
   getCanvas(): HTMLCanvasElement {
@@ -105,8 +119,10 @@ export class CanvasAdapter implements RenderAdapter {
     // Load texture if provided
     if (props.texture) {
       this.loadTexture(props.texture).then(image => {
+        if (this.destroyed) return;
         sprite.image = image;
       }).catch(error => {
+        if (this.destroyed) return;
         console.warn(`Failed to load texture for sprite: ${props.texture}`, error);
         // Sprite will render with placeholder color instead
       });
@@ -132,9 +148,11 @@ export class CanvasAdapter implements RenderAdapter {
       hasChanges = true;
       if (props.texture) {
         this.loadTexture(props.texture).then(image => {
+          if (this.destroyed) return;
           sprite.image = image;
           this.markDirty();
         }).catch(error => {
+          if (this.destroyed) return;
           console.warn(`Failed to load texture for sprite: ${props.texture}`, error);
           // Sprite will render with placeholder color instead
           this.markDirty();
@@ -315,6 +333,7 @@ export class CanvasAdapter implements RenderAdapter {
   }
 
   async loadTexture(url: string): Promise<HTMLImageElement> {
+    if (this.destroyed) throw new Error('Cannot load a texture on a destroyed CanvasAdapter.');
     // Check cache first
     if (this.textureCache.has(url)) {
       return this.textureCache.get(url)!;
@@ -322,11 +341,19 @@ export class CanvasAdapter implements RenderAdapter {
 
     return new Promise((resolve, reject) => {
       const image = new Image();
+      this.pendingTextureLoads.set(image, reject);
+      const detach = () => {
+        this.pendingTextureLoads.delete(image);
+        image.onload = null;
+        image.onerror = null;
+      };
       image.onload = () => {
+        detach();
         this.textureCache.set(url, image);
         resolve(image);
       };
       image.onerror = () => {
+        detach();
         console.warn(`Failed to load texture: ${url}. Sprite will render with placeholder.`);
         reject(new Error(`Failed to load texture: ${url}`));
       };

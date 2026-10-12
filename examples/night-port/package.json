@@ -1,0 +1,26 @@
+{
+  "name": "night-port",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Standalone ReactGame pilot: Night Port",
+  "scripts": {
+    "dev": "webpack serve --mode development",
+    "check": "tsc --noEmit",
+    "build": "npm run check && webpack --mode production",
+    "test": "npm run build && node --test tests/*.test.cjs",
+    "preview": "node scripts/preview.cjs"
+  },
+  "dependencies": {
+    "react": "18.3.1",
+    "react-game": "file:vendor/react-game-0.1.0.tgz"
+  },
+  "devDependencies": {
+    "@types/react": "18.3.24",
+    "html-webpack-plugin": "5.6.4",
+    "ts-loader": "9.5.4",
+    "typescript": "5.9.2",
+    "webpack": "5.101.3",
+    "webpack-cli": "5.1.4",
+    "webpack-dev-server": "4.15.2"
+  }
+}

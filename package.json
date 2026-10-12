@@ -4,6 +4,7 @@
   "description": "A React renderer for game development - React Native for games",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "files": ["dist", "bin", "README.md", "LICENSE", "LICENSE-FAQ.md", "MANIFEST_GUIDE.md", "CAMERA_GUIDE.md"],
   "bin": {
     "react-game": "./bin/react-game"
   },
@@ -16,7 +17,11 @@
     "demo:types": "node dist/cli/index.js generate-types demo/manifests",
     "demo:watch": "npm run build && (node dist/cli/index.js watch-manifests demo/manifests &) && npm run demo:dev",
     "demo:types-watch": "npm run build && node dist/cli/index.js watch-manifests demo/manifests",
-    "test": "jest",
+    "test": "npm run build && node --test tests/*.test.cjs",
+    "prepack": "npm run build",
+    "night-port:prepare": "node scripts/prepare-night-port.cjs",
+    "night-port:dev": "npm --prefix examples/night-port run dev",
+    "night-port:build": "npm --prefix examples/night-port run build",
     "link:local": "npm run build && npm link",
     "clean": "rm -rf dist dist-demo"
   },

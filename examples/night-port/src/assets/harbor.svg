@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="640" viewBox="0 0 960 640">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#0b1c29"/><stop offset="1" stop-color="#244047"/></linearGradient>
+    <linearGradient id="water" x2="0" y2="1"><stop stop-color="#183c45"/><stop offset="1" stop-color="#081c28"/></linearGradient>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h960v640H0z"/>
+  <g fill="#c2d5c8" opacity=".45"><circle cx="81" cy="219" r="1.5"/><circle cx="523" cy="78" r="1"/><circle cx="646" cy="188" r="1.5"/><circle cx="842" cy="90" r="1"/><circle cx="401" cy="223" r="1"/></g>
+  <circle cx="788" cy="170" r="49" fill="#a7c9bf" opacity=".04"/><circle cx="788" cy="170" r="29" fill="#b8d2bf" opacity=".14"/><circle cx="788" cy="170" r="17" fill="#c8d5b8"/>
+  <g fill="#122933"><path d="M0 343h86v-48h91v41h78v-68h82v68h107v-31h78v49h155v-73h62v51h123v-26h108v110H0z"/><path d="M603 298V191h6v107zm-24-107h145v6H579z"/><path d="m607 198 60 56h-7l-53-48z"/></g>
+  <path d="M0 376h960v264H0z" fill="url(#water)"/>
+  <g stroke="#68938e" opacity=".22"><path d="M34 417h131m26 29h114m398-31h123M88 505h177m412-5h188M348 551h221m-443 25h110m467-11h102M475 401h79m-237 89h43"/></g>
+  <g fill="#304e52"><path d="M0 383h275v13H0z"/><path d="M29 391h11v109H29zm173 0h11v98h-11z"/><path d="M710 354h250v27H710z"/><path d="M733 376h12v83h-12zm171 0h12v66h-12z"/></g>
+  <path d="M744 352V249h108v103z" fill="#233c45"/><path d="m731 249 67-44 67 44z" fill="#152b34"/><path d="M770 283h44v69h-44z" fill="#0b202b"/>
+  <g fill="#d8b374"><path d="M842 277h12v17h-12zM99 321h13v11H99zm25 0h13v11h-13zm156-20h13v11h-13z"/><circle cx="236" cy="340" r="4"/></g>
+  <path d="M236 345v38" stroke="#688482" stroke-width="3"/>
+  <path d="M48 59h32" stroke="#d8b374" stroke-width="3"/>
+  <text x="94" y="65" font-family="Arial,sans-serif" font-size="13" fill="#a5bdb9" letter-spacing="4">HARBOR DISTRICT / 01</text>
+  <text x="48" y="137" font-family="Arial,sans-serif" font-weight="700" font-size="54" fill="#eef0df" letter-spacing="2">NIGHT PORT</text>
+  <text x="50" y="176" font-family="Arial,sans-serif" font-size="18" fill="#a5bdb9">Every deal has a beginning.</text>
+  <path d="M48 591h864" stroke="#37545a"/>
+  <circle cx="56" cy="616" r="4" fill="#a4c6a4"/>
+  <text x="72" y="621" font-family="Arial,sans-serif" font-size="13" fill="#a5bdb9">Opening scene</text>
+  <text x="912" y="621" text-anchor="end" font-family="Arial,sans-serif" font-size="12" letter-spacing="2" fill="#6e9397">NIGHT PORT · PROTOTYPE</text>
+</svg>

@@ -63,7 +63,7 @@ let currentAdapter: RenderAdapter | null = null;
 // Component ID counter for unique identification
 let componentIdCounter = 0;
 
-export function setCurrentAdapter(adapter: RenderAdapter) {
+export function setCurrentAdapter(adapter: RenderAdapter | null) {
   currentAdapter = adapter;
 }
 
@@ -79,6 +79,16 @@ export function getComponentAtPosition(x: number, y: number): any | null {
     return (currentAdapter as any).hitTest(x, y);
   }
   return null;
+}
+
+function destroyInstance(instance: Instance): void {
+  for (const child of instance.children) destroyInstance(child);
+  instance.children.length = 0;
+  if (instance.type === 'game' || !instance.nativeObject || !currentAdapter) return;
+  if (instance.type === 'layer') currentAdapter.destroyLayer(instance.nativeObject);
+  else if (instance.type === 'scene') currentAdapter.destroyScene(instance.nativeObject);
+  else currentAdapter.destroySprite(instance.nativeObject);
+  instance.nativeObject = undefined;
 }
 
 // Create reconciler configuration
@@ -128,7 +138,6 @@ const hostConfig: Reconciler.HostConfig<
     hostContext: HostContext,
     internalHandle: Reconciler.OpaqueHandle
   ): Instance {
-    console.log(`Creating instance of type: ${type}`, props);
     
     if (!currentAdapter) {
       console.error('No render adapter available');
@@ -137,7 +146,6 @@ const hostConfig: Reconciler.HostConfig<
 
     switch (type) {
       case 'sprite': {
-        console.log('Creating sprite with props:', props);
         
         // Create unique component info
         const componentInfo = {
@@ -155,7 +163,6 @@ const hostConfig: Reconciler.HostConfig<
         return sprite;
       }
       case 'layer': {
-        console.log('Creating layer with props:', props);
         const layer: LayerInstance = {
           type: 'layer',
           props: props as LayerProps,
@@ -165,7 +172,6 @@ const hostConfig: Reconciler.HostConfig<
         return layer;
       }
       case 'scene': {
-        console.log('Creating scene with props:', props);
         const scene: SceneInstance = {
           type: 'scene',
           props: props as SceneProps,
@@ -175,7 +181,6 @@ const hostConfig: Reconciler.HostConfig<
         return scene;
       }
       case 'game': {
-        console.log('Creating game with props:', props);
         const game: GameInstance = {
           type: 'game',
           props: props as GameProps,
@@ -220,7 +225,7 @@ const hostConfig: Reconciler.HostConfig<
   },
 
   appendChild(parent: Instance, child: Instance): void {
-    this.appendInitialChild(parent, child);
+    hostConfig.appendInitialChild(parent, child);
   },
 
   insertBefore(parent: Instance, child: Instance, beforeChild: Instance): void {
@@ -285,6 +290,7 @@ const hostConfig: Reconciler.HostConfig<
         }
       }
     }
+    destroyInstance(child);
   },
 
   commitUpdate(
@@ -370,8 +376,8 @@ const hostConfig: Reconciler.HostConfig<
     // Nothing to do
   },
 
-  detachDeletedInstance(): void {
-    // Nothing to do
+  detachDeletedInstance(instance: Instance): void {
+    destroyInstance(instance);
   },
 
   prepareScopeUpdate(): void {
@@ -419,6 +425,7 @@ const hostConfig: Reconciler.HostConfig<
   },
 
   removeChildFromContainer(container: Instance, child: Instance): void {
+    destroyInstance(child);
     let gameInstance: GameInstance | null = null;
     if (container && container.type === 'game') {
       gameInstance = container;
