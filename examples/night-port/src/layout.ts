@@ -1,27 +1,38 @@
+export type HarborLocation = 'supplier' | 'workshop' | 'delivery';
+export interface WorldEvent {
+  kind: 'purchase' | 'start' | 'collect' | 'delivery';
+  startedAt: number;
+  amount: number;
+}
+export type WorldEvents = Partial<Record<WorldEvent['kind'], WorldEvent>>;
+
+export const LOCATIONS: Record<HarborLocation, { name: string; number: string; x: number; y: number }> = {
+  supplier: { name: 'Supplier', number: '01', x: 0.18, y: 0.53 },
+  workshop: { name: 'Workshop', number: '02', x: 0.52, y: 0.42 },
+  delivery: { name: 'Delivery pier', number: '03', x: 0.82, y: 0.59 },
+};
+
 export function getScreenLayout(width: number) {
   const compact = width < 900;
-  const padding = compact ? 16 : 24;
-  const contentWidth = width - padding * 2;
-  const heroHeight = compact ? 190 : 194;
-  const statsColumns = compact ? 2 : 4;
-  const statWidth = (contentWidth - (statsColumns - 1) * 10) / statsColumns;
-  const statsY = padding + heroHeight + 16;
-  const statsHeight = compact ? 154 : 72;
-  const guideY = statsY + statsHeight + 16;
-  const guideHeight = compact ? 90 : 64;
-  const cardsY = guideY + guideHeight + 16;
-  const cardHeight = 326;
-  const cardWidth = compact ? contentWidth : (contentWidth - 32) / 3;
-  const cardsHeight = compact ? cardHeight * 3 + 32 : cardHeight;
-  const feedbackY = cardsY + cardsHeight + 16;
-  const feedbackHeight = compact ? 86 : 66;
-  const footerY = feedbackY + feedbackHeight + 16;
-  const height = footerY + (compact ? 60 : 40) + padding;
-  return { compact, padding, contentWidth, heroHeight, statsColumns, statWidth,
-    statsY, statsHeight, guideY, guideHeight, cardsY, cardHeight, cardWidth,
-    feedbackY, feedbackHeight, footerY, height };
+  const padding = compact ? 14 : 24;
+  const worldY = compact ? 112 : 82;
+  const artWidth = compact ? Math.max(660, width * 1.5) : width;
+  const worldHeight = artWidth * 2 / 3;
+  const tabsY = worldY + worldHeight - 56;
+  const panelY = compact ? worldY + worldHeight + 8 : worldY + worldHeight - 166;
+  const panelHeight = compact ? 218 : 140;
+  const footerY = panelY + panelHeight + 12;
+  return { compact, padding, artWidth, worldY, worldHeight, tabsY, panelY, panelHeight,
+    footerY, width, height: footerY + 34 };
 }
 
+export type ScreenLayout = ReturnType<typeof getScreenLayout>;
+
 export function getViewportWidth() {
-  return Math.max(320, Math.min(1200, window.innerWidth));
+  return Math.max(320, Math.min(1440, window.innerWidth));
+}
+
+export function getWorldOffset(layout: ScreenLayout, location: HarborLocation) {
+  return Math.max(layout.width - layout.artWidth,
+    Math.min(0, layout.width / 2 - LOCATIONS[location].x * layout.artWidth));
 }

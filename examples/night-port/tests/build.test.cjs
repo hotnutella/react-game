@@ -14,7 +14,7 @@ test('application uses the packed public library, with one React installation', 
   assert.equal(typeof require('react-game').render, 'function');
 });
 
-test('production artifact contains local scripts and both textures for static hosting', () => {
+test('production artifact contains local scripts and harbor artwork for static hosting', () => {
   const dist = path.resolve(__dirname, '../dist');
   const html = fs.readFileSync(path.join(dist, 'index.html'), 'utf8');
   const scripts = [...html.matchAll(/<script[^>]+src="([^"]+)"/g)].map((match) => match[1]);
@@ -24,6 +24,8 @@ test('production artifact contains local scripts and both textures for static ho
     assert.ok(fs.statSync(path.join(dist, script)).size > 0);
   }
   const textures = fs.readdirSync(path.join(dist, 'assets'));
-  assert.ok(textures.some((name) => /^boat\..+\.svg$/.test(name)));
-  assert.ok(textures.some((name) => /^harbor\..+\.svg$/.test(name)));
+  assert.ok(textures.some((name) => /^harbor-world\..+\.png$/.test(name)));
+  for (const asset of ['material-crate', 'cargo-crate', 'worker', 'smoke', 'work-light', 'ripple', 'delivery-boat']) {
+    assert.ok(textures.some((name) => name.startsWith(asset + '.') && name.endsWith('.svg')), asset);
+  }
 });

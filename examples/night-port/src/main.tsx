@@ -5,7 +5,7 @@ import { getScreenLayout, getViewportWidth } from './layout';
 const canvas = document.createElement('canvas');
 canvas.width = getViewportWidth();
 canvas.height = getScreenLayout(canvas.width).height;
-canvas.setAttribute('aria-label', 'Night Port: buy materials, prepare cargo, and fulfill contracts.');
+canvas.setAttribute('aria-label', 'Night Port: select the supplier, workshop, or east pier in the harbor to trade and prepare cargo.');
 document.body.appendChild(canvas);
 
 let root: RenderRoot | undefined;

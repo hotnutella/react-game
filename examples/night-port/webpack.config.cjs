@@ -15,7 +15,7 @@ module.exports = {
   module: {
     rules: [
       { test: /\.tsx?$/, use: { loader: 'ts-loader', options: { compilerOptions: { noEmit: false } } }, exclude: /node_modules/ },
-      { test: /\.svg$/, type: 'asset/resource' },
+      { test: /\.(svg|png)$/, type: 'asset/resource' },
     ],
   },
   plugins: [new HtmlWebpackPlugin({ template: './index.html' })],
