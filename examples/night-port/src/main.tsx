@@ -1,22 +1,37 @@
-import { render, type RenderRoot } from 'react-game';
-import { NightPort, VIEWPORT } from './NightPort';
+import { Layer, render, type RenderRoot } from 'react-game';
+import { NightPort } from './NightPort';
+import { getScreenLayout, getViewportWidth } from './layout';
 
 const canvas = document.createElement('canvas');
-canvas.width = VIEWPORT.width;
-canvas.height = VIEWPORT.height;
-canvas.setAttribute('role', 'img');
-canvas.setAttribute('aria-label', 'Night Port: a boat by the docks in the opening scene');
+canvas.width = getViewportWidth();
+canvas.height = getScreenLayout(canvas.width).height;
+canvas.setAttribute('aria-label', 'Night Port: buy materials, prepare cargo, and fulfill contracts.');
 document.body.appendChild(canvas);
 
 let root: RenderRoot | undefined;
+let currentWidth = canvas.width;
+function screen() {
+  return <Layer name="ui"><NightPort width={currentWidth} /></Layer>;
+}
+function resize() {
+  const width = getViewportWidth();
+  if (width !== currentWidth) {
+    currentWidth = width;
+    root?.update(screen());
+  }
+}
 function mount() {
-  if (!root) root = render(<NightPort />, canvas);
+  if (root) return;
+  currentWidth = getViewportWidth();
+  root = render(screen(), canvas);
+  window.addEventListener('resize', resize);
 }
 mount();
 
 window.addEventListener('pagehide', () => {
+  window.removeEventListener('resize', resize);
   root?.unmount();
   root = undefined;
 });
-// Restore the renderer when a browser returns this page from its back/forward cache.
+// A back/forward-cache return starts a fresh session until saving is introduced.
 window.addEventListener('pageshow', mount);

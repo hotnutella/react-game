@@ -90,8 +90,8 @@ export function useMouse(): MouseState {
 
     const rect = canvas.getBoundingClientRect();
     return {
-      x: clientX - rect.left,
-      y: clientY - rect.top,
+      x: (clientX - rect.left) * canvas.width / (rect.width || canvas.width),
+      y: (clientY - rect.top) * canvas.height / (rect.height || canvas.height),
     };
   }, []);
 

@@ -1,5 +1,6 @@
 import React, { useContext } from "react";
 import { ManifestContext } from "../../manifest/ManifestContext";
+import { useUIPosition } from './UI';
 
 export interface SpriteProps {
   x?: number;
@@ -15,6 +16,7 @@ export interface SpriteProps {
 // Sprite component
 export function Sprite(props: SpriteProps) {
   const manifestManager = useContext(ManifestContext);
+  const position = useUIPosition(props);
 
   // If we have a manifest manager and the texture looks like a key (no slash),
   // try to resolve it from loaded assets. Otherwise, use the texture as-is (URL).
@@ -31,6 +33,7 @@ export function Sprite(props: SpriteProps) {
 
   return React.createElement("sprite", {
     ...props,
+    ...position,
     texture: resolvedTexture,
   });
 }

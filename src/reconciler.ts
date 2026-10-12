@@ -39,8 +39,8 @@ interface SceneInstance {
 }
 
 interface SpriteInstance {
-  type: 'sprite';
-  props: SpriteProps;
+  type: 'sprite' | 'text' | 'panel' | 'button';
+  props: SpriteProps | Record<string, any>;
   children: never[];
   parent?: LayerInstance | SceneInstance;
   nativeObject?: any; // Engine-specific sprite object
@@ -81,13 +81,19 @@ export function getComponentAtPosition(x: number, y: number): any | null {
   return null;
 }
 
+function isDisplayInstance(instance: Instance): instance is SpriteInstance {
+  return instance.type === 'sprite' || instance.type === 'text' ||
+    instance.type === 'panel' || instance.type === 'button';
+}
+
 function destroyInstance(instance: Instance): void {
   for (const child of instance.children) destroyInstance(child);
   instance.children.length = 0;
   if (instance.type === 'game' || !instance.nativeObject || !currentAdapter) return;
   if (instance.type === 'layer') currentAdapter.destroyLayer(instance.nativeObject);
   else if (instance.type === 'scene') currentAdapter.destroyScene(instance.nativeObject);
-  else currentAdapter.destroySprite(instance.nativeObject);
+  else if (instance.type === 'sprite') currentAdapter.destroySprite(instance.nativeObject);
+  else currentAdapter.destroyUI?.(instance.nativeObject);
   instance.nativeObject = undefined;
 }
 
@@ -162,6 +168,16 @@ const hostConfig: Reconciler.HostConfig<
         };
         return sprite;
       }
+      case 'text':
+      case 'panel':
+      case 'button': {
+        if (!currentAdapter.createUI) throw new Error('This render adapter does not support Canvas UI.');
+        const componentInfo = { type, id: `${type}-${++componentIdCounter}`, props: { ...props } };
+        return {
+          type, props, children: [],
+          nativeObject: currentAdapter.createUI(type, props, componentInfo),
+        };
+      }
       case 'layer': {
         const layer: LayerInstance = {
           type: 'layer',
@@ -203,7 +219,7 @@ const hostConfig: Reconciler.HostConfig<
     if (parent.type === 'game' && child.type === 'layer') {
       parent.children.push(child);
       child.parent = parent;
-    } else if (parent.type === 'layer' && (child.type === 'scene' || child.type === 'sprite')) {
+    } else if (parent.type === 'layer' && (child.type === 'scene' || isDisplayInstance(child))) {
       parent.children.push(child);
       child.parent = parent;
       
@@ -211,7 +227,7 @@ const hostConfig: Reconciler.HostConfig<
       if (currentAdapter && parent.nativeObject && child.nativeObject) {
         currentAdapter.addChild(parent.nativeObject, child.nativeObject);
       }
-    } else if (parent.type === 'scene' && child.type === 'sprite') {
+    } else if (parent.type === 'scene' && isDisplayInstance(child)) {
       parent.children.push(child);
       child.parent = parent;
       
@@ -225,37 +241,31 @@ const hostConfig: Reconciler.HostConfig<
   },
 
   appendChild(parent: Instance, child: Instance): void {
+    const children = parent.children as Instance[];
+    const index = children.indexOf(child);
+    if (index !== -1) {
+      children.splice(index, 1);
+      if (parent.type !== 'game' && child.type !== 'game' && parent.nativeObject && child.nativeObject) {
+        currentAdapter?.removeChild(parent.nativeObject, child.nativeObject);
+      }
+    }
     hostConfig.appendInitialChild(parent, child);
   },
 
   insertBefore(parent: Instance, child: Instance, beforeChild: Instance): void {
-    if (parent.type === 'game' && child.type === 'layer') {
-      const index = parent.children.indexOf(beforeChild as LayerInstance);
-      if (index !== -1) {
-        parent.children.splice(index, 0, child);
-        child.parent = parent;
-      }
-    } else if (parent.type === 'layer' && (child.type === 'scene' || child.type === 'sprite')) {
-      const index = parent.children.indexOf(beforeChild as SceneInstance | SpriteInstance);
-      if (index !== -1) {
-        parent.children.splice(index, 0, child);
-        child.parent = parent;
-        
-        // Add to render adapter if both have native objects
-        if (currentAdapter && parent.nativeObject && child.nativeObject) {
-          currentAdapter.addChild(parent.nativeObject, child.nativeObject);
-        }
-      }
-    } else if (parent.type === 'scene' && child.type === 'sprite') {
-      const index = parent.children.indexOf(beforeChild as SpriteInstance);
-      if (index !== -1) {
-        parent.children.splice(index, 0, child);
-        child.parent = parent;
-        
-        // Add to render adapter
-        if (currentAdapter && parent.nativeObject && child.nativeObject) {
-          currentAdapter.addChild(parent.nativeObject, child.nativeObject);
-        }
+    const children = parent.children as Instance[];
+    const oldIndex = children.indexOf(child);
+    if (oldIndex !== -1) children.splice(oldIndex, 1);
+    const index = children.indexOf(beforeChild);
+    if (index === -1) throw new Error('Cannot insert before an unattached child.');
+    children.splice(index, 0, child);
+    (child as any).parent = parent;
+    if (parent.type !== 'game' && child.type !== 'game' && beforeChild.type !== 'game' &&
+        parent.nativeObject && child.nativeObject && beforeChild.nativeObject) {
+      if (currentAdapter?.insertChildBefore) {
+        currentAdapter.insertChildBefore(parent.nativeObject, child.nativeObject, beforeChild.nativeObject);
+      } else {
+        currentAdapter?.addChild(parent.nativeObject, child.nativeObject);
       }
     }
   },
@@ -267,7 +277,7 @@ const hostConfig: Reconciler.HostConfig<
         parent.children.splice(index, 1);
         (child as LayerInstance).parent = undefined;
       }
-    } else if (parent.type === 'layer' && (child.type === 'scene' || child.type === 'sprite')) {
+    } else if (parent.type === 'layer' && (child.type === 'scene' || isDisplayInstance(child))) {
       const index = parent.children.indexOf(child as SceneInstance | SpriteInstance);
       if (index !== -1) {
         parent.children.splice(index, 1);
@@ -278,7 +288,7 @@ const hostConfig: Reconciler.HostConfig<
           currentAdapter.removeChild(parent.nativeObject, child.nativeObject);
         }
       }
-    } else if (parent.type === 'scene' && child.type === 'sprite') {
+    } else if (parent.type === 'scene' && isDisplayInstance(child)) {
       const index = parent.children.indexOf(child as SpriteInstance);
       if (index !== -1) {
         parent.children.splice(index, 1);
@@ -311,6 +321,9 @@ const hostConfig: Reconciler.HostConfig<
         instance.nativeObject.componentInfo.props = { ...nextProps };
       }
       currentAdapter.updateSprite(instance.nativeObject, nextProps as SpriteProps);
+    } else if (isDisplayInstance(instance) && instance.nativeObject) {
+      if (instance.nativeObject.componentInfo) instance.nativeObject.componentInfo.props = { ...nextProps };
+      currentAdapter.updateUI?.(instance.nativeObject, nextProps);
     } else if (instance.type === 'scene' && instance.nativeObject) {
       currentAdapter.updateScene(instance.nativeObject, nextProps as SceneProps);
     } else if (instance.type === 'layer' && instance.nativeObject && (currentAdapter as any).updateLayer) {

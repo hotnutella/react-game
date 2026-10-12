@@ -10,6 +10,8 @@ export type { GameProps, GameComponentProps, LayerProps, LayerType, SceneProps, 
 export { useGameLoop, useDeltaTime, useUpdate, useKeyboard, useMouse, MouseButtons } from './hooks';
 export type { KeyboardState, MouseState, MousePosition, MouseMovement, DragEvent } from './hooks';
 export { useManifest, withManifestProvider } from './manifest';
+export { Text, Panel, Button, Stack } from './components';
+export type { UIPositionProps, TextProps, PanelProps, ButtonProps, StackProps } from './components';
 export type { Manifest, ManifestState } from './manifest';
 
 // Adapters

@@ -13,6 +13,11 @@ export interface RenderAdapter {
   createSprite(props: any, componentInfo?: any): any; // Returns engine-specific sprite object - props will be SpriteProps
   updateSprite(sprite: any, props: any): void;
   destroySprite(sprite: any): void;
+
+  // Optional Canvas UI support. Adapters without it reject these primitives.
+  createUI?(type: 'text' | 'panel' | 'button', props: any, componentInfo?: any): any;
+  updateUI?(object: any, props: any): void;
+  destroyUI?(object: any): void;
   
   createLayer(props: any): any; // props will be LayerProps
   updateLayer(layer: any, props: any): void;
@@ -25,6 +30,7 @@ export interface RenderAdapter {
   // Hierarchy management
   addChild(parent: any, child: any): void;
   removeChild(parent: any, child: any): void;
+  insertChildBefore?(parent: any, child: any, beforeChild: any): void;
   
   // Utility
   loadTexture?(url: string): Promise<any>;

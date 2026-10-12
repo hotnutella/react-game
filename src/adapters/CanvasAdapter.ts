@@ -2,6 +2,7 @@ import type { RenderAdapter } from './RenderAdapter';
 import type { SpriteProps } from '../components/Core/Sprite';
 import type { SceneProps } from '../components/Core/Scene';
 import type { LayerProps } from '../components/Core/Layer';
+import { CanvasPointer, renderUI, type CanvasUIObject, type UIType } from './CanvasUI';
 
 interface ComponentInfo {
   type: string;
@@ -28,14 +29,14 @@ interface CanvasLayer {
   zIndex: number;
   visible: boolean;
   alpha: number;
-  children: (CanvasScene | CanvasSprite)[];
+  children: (CanvasScene | CanvasSprite | CanvasUIObject)[];
 }
 
 interface CanvasScene {
   width: number;
   height: number;
   backgroundColor: string;
-  children: CanvasSprite[];
+  children: (CanvasSprite | CanvasUIObject)[];
 }
 
 export class CanvasAdapter implements RenderAdapter {
@@ -46,6 +47,7 @@ export class CanvasAdapter implements RenderAdapter {
   private textureCache = new Map<string, HTMLImageElement>();
   private pendingTextureLoads = new Map<HTMLImageElement, (error: Error) => void>();
   private destroyed = false;
+  private pointer?: CanvasPointer;
   private lastRenderTime = 0;
   private isDirty = true;
   private lastSceneState?: string;
@@ -64,10 +66,16 @@ export class CanvasAdapter implements RenderAdapter {
     
     // Enable image smoothing for better quality
     this.ctx.imageSmoothingEnabled = true;
+    this.pointer = new CanvasPointer(canvas, (x, y) => {
+      const object = this.findObjectAtPosition(x, y, true);
+      return object && 'kind' in object ? object : null;
+    });
   }
 
   destroy(): void {
     this.destroyed = true;
+    this.pointer?.destroy();
+    this.pointer = undefined;
     for (const [image, reject] of this.pendingTextureLoads) {
       image.onload = null;
       image.onerror = null;
@@ -177,6 +185,20 @@ export class CanvasAdapter implements RenderAdapter {
     }
   }
 
+  createUI(type: UIType, props: CanvasUIObject['props'], componentInfo?: ComponentInfo): CanvasUIObject {
+    return { kind: 'ui', type, props: { ...props }, componentInfo, hovered: false, pressed: false };
+  }
+
+  updateUI(object: CanvasUIObject, props: CanvasUIObject['props']): void {
+    object.props = { ...props };
+    this.pointer?.invalidate(object);
+    this.markDirty();
+  }
+
+  destroyUI(object: CanvasUIObject): void {
+    this.pointer?.invalidate(object, true);
+  }
+
   createScene(props: SceneProps): CanvasScene {
     const scene: CanvasScene = {
       width: props.width || this.canvas.width,
@@ -198,11 +220,11 @@ export class CanvasAdapter implements RenderAdapter {
   updateScene(scene: CanvasScene, props: SceneProps): void {
     let needsCanvasResize = false;
     
-    if (props.width !== undefined) {
+    if (props.width !== undefined && props.width !== scene.width) {
       scene.width = props.width;
       needsCanvasResize = true;
     }
-    if (props.height !== undefined) {
+    if (props.height !== undefined && props.height !== scene.height) {
       scene.height = props.height;
       needsCanvasResize = true;
     }
@@ -288,44 +310,28 @@ export class CanvasAdapter implements RenderAdapter {
     }
   }
 
-  addChild(parent: CanvasScene | CanvasLayer, child: CanvasSprite | CanvasScene): void {
-    if (parent.hasOwnProperty('backgroundColor')) {
-      // It's a CanvasScene - can only contain sprites
-      const scene = parent as CanvasScene;
-      const sprite = child as CanvasSprite;
-      if (!scene.children.includes(sprite)) {
-        scene.children.push(sprite);
-        this.markDirty();
-      }
-    } else {
-      // It's a CanvasLayer - can contain both sprites and scenes
-      const layer = parent as CanvasLayer;
-      if (!layer.children.includes(child)) {
-        layer.children.push(child);
-        this.markDirty();
-      }
-    }
+  addChild(parent: CanvasScene | CanvasLayer, child: CanvasSprite | CanvasUIObject | CanvasScene): void {
+    const children = parent.children as (CanvasSprite | CanvasUIObject | CanvasScene)[];
+    if (!children.includes(child)) children.push(child);
+    this.markDirty();
   }
 
-  removeChild(parent: CanvasScene | CanvasLayer, child: CanvasSprite | CanvasScene): void {
-    if (parent.hasOwnProperty('backgroundColor')) {
-      // It's a CanvasScene - can only contain sprites
-      const scene = parent as CanvasScene;
-      const sprite = child as CanvasSprite;
-      const index = scene.children.indexOf(sprite);
-      if (index !== -1) {
-        scene.children.splice(index, 1);
-        this.markDirty();
-      }
-    } else {
-      // It's a CanvasLayer - can contain both sprites and scenes
-      const layer = parent as CanvasLayer;
-      const index = layer.children.indexOf(child);
-      if (index !== -1) {
-        layer.children.splice(index, 1);
-        this.markDirty();
-      }
-    }
+  insertChildBefore(parent: CanvasScene | CanvasLayer, child: CanvasSprite | CanvasUIObject | CanvasScene,
+                    beforeChild: CanvasSprite | CanvasUIObject | CanvasScene): void {
+    const children = parent.children as (CanvasSprite | CanvasUIObject | CanvasScene)[];
+    const oldIndex = children.indexOf(child);
+    if (oldIndex !== -1) children.splice(oldIndex, 1);
+    const index = children.indexOf(beforeChild);
+    if (index === -1) throw new Error('Cannot insert before an unattached native child.');
+    children.splice(index, 0, child);
+    this.markDirty();
+  }
+
+  removeChild(parent: CanvasScene | CanvasLayer, child: CanvasSprite | CanvasUIObject | CanvasScene): void {
+    const children = parent.children as (CanvasSprite | CanvasUIObject | CanvasScene)[];
+    const index = children.indexOf(child);
+    if (index !== -1) children.splice(index, 1);
+    this.markDirty();
   }
 
   private markDirty(): void {
@@ -361,31 +367,41 @@ export class CanvasAdapter implements RenderAdapter {
     });
   }
 
-  // Hit testing - find sprite at given canvas coordinates
+  // Hit tests use the same visible layer ordering as rendering.
   hitTest(x: number, y: number): ComponentInfo | null {
-    if (!this.scene) {
+    return this.findObjectAtPosition(x, y)?.componentInfo ?? null;
+  }
+
+  private findObjectAtPosition(x: number, y: number, buttonsOnly = false): CanvasSprite | CanvasUIObject | null {
+    const visit = (children: (CanvasScene | CanvasSprite | CanvasUIObject)[], px: number, py: number): CanvasSprite | CanvasUIObject | null => {
+      for (let i = children.length - 1; i >= 0; i--) {
+        const child = children[i];
+        if ('children' in child) {
+          const result = visit(child.children, px, py);
+          if (result) return result;
+          continue;
+        }
+        const ui = 'kind' in child;
+        if (ui && child.type !== 'button') continue;
+        if (buttonsOnly && !ui) continue;
+        const props = ui ? child.props : child;
+        if (props.visible === false || (props.alpha ?? 1) <= 0) continue;
+        const left = props.x ?? 0;
+        const top = props.y ?? 0;
+        if (px >= left && py >= top && px < left + (props.width ?? 0) && py < top + (props.height ?? 0)) return child;
+      }
+      return null;
+    };
+    if (this.layers.length) {
+      for (let i = this.layers.length - 1; i >= 0; i--) {
+        const layer = this.layers[i];
+        if (!layer.visible || layer.alpha <= 0) continue;
+        const result = visit(layer.children, x, y);
+        if (result) return result;
+      }
       return null;
     }
-
-    // Test sprites in reverse order (last rendered = on top)
-    for (let i = this.scene.children.length - 1; i >= 0; i--) {
-      const sprite = this.scene.children[i];
-      
-      // Skip invisible sprites
-      if (!sprite.visible || sprite.alpha <= 0) {
-        continue;
-      }
-
-      // Simple rectangular hit test
-      if (x >= sprite.x && 
-          x <= sprite.x + sprite.width &&
-          y >= sprite.y && 
-          y <= sprite.y + sprite.height) {
-        return sprite.componentInfo || null;
-      }
-    }
-
-    return null;
+    return this.scene ? visit(this.scene.children, x, y) : null;
   }
 
   // Render the current scene
@@ -408,24 +424,13 @@ export class CanvasAdapter implements RenderAdapter {
       
       // Render all sprites
       for (const sprite of this.scene.children) {
-        this.renderSprite(sprite);
+        this.renderDisplayObject(sprite);
       }
     } else {
       console.log('No layers or scene to render');
     }
     
     this.endFrame();
-  }
-
-  private getSceneStateHash(): string {
-    if (!this.scene) return '';
-    
-    // Create a simple hash of the scene state
-    const sprites = this.scene.children.map(sprite => 
-      `${sprite.x},${sprite.y},${sprite.width},${sprite.height},${sprite.rotation},${sprite.alpha},${sprite.visible},${sprite.texture}`
-    ).join('|');
-    
-    return `${this.scene.backgroundColor}:${sprites}`;
   }
 
   private renderLayer(layer: CanvasLayer): void {
@@ -443,7 +448,7 @@ export class CanvasAdapter implements RenderAdapter {
         this.renderScene(child as CanvasScene);
       } else {
         // It's a sprite
-        this.renderSprite(child as CanvasSprite);
+        this.renderDisplayObject(child as CanvasSprite | CanvasUIObject);
       }
     }
     
@@ -461,8 +466,13 @@ export class CanvasAdapter implements RenderAdapter {
     
     // Render all sprites in the scene
     for (const sprite of scene.children) {
-      this.renderSprite(sprite);
+      this.renderDisplayObject(sprite);
     }
+  }
+
+  private renderDisplayObject(object: CanvasSprite | CanvasUIObject): void {
+    if ('kind' in object) renderUI(this.ctx, object);
+    else this.renderSprite(object);
   }
 
   private renderSprite(sprite: CanvasSprite): void {
@@ -471,7 +481,7 @@ export class CanvasAdapter implements RenderAdapter {
     this.ctx.save();
     
     // Apply transformations
-    this.ctx.globalAlpha = sprite.alpha;
+    this.ctx.globalAlpha *= sprite.alpha;
     this.ctx.translate(sprite.x + sprite.width / 2, sprite.y + sprite.height / 2);
     
     if (sprite.rotation !== 0) {
