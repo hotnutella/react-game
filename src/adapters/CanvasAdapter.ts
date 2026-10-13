@@ -20,6 +20,8 @@ interface CanvasSprite {
   alpha: number;
   visible: boolean;
   image?: HTMLImageElement;
+  textureLoading: boolean;
+  textureVersion: number;
   // For hit testing - information about the React component
   componentInfo?: ComponentInfo;
 }
@@ -121,22 +123,35 @@ export class CanvasAdapter implements RenderAdapter {
       rotation: props.rotation || 0,
       alpha: props.alpha !== undefined ? props.alpha : 1,
       visible: props.visible !== undefined ? props.visible : true,
+      textureLoading: false,
+      textureVersion: 0,
       componentInfo: componentInfo,
     };
 
-    // Load texture if provided
-    if (props.texture) {
-      this.loadTexture(props.texture).then(image => {
-        if (this.destroyed) return;
-        sprite.image = image;
-      }).catch(error => {
-        if (this.destroyed) return;
-        console.warn(`Failed to load texture for sprite: ${props.texture}`, error);
-        // Sprite will render with placeholder color instead
-      });
-    }
+    this.setSpriteTexture(sprite, props.texture);
 
     return sprite;
+  }
+
+  private setSpriteTexture(sprite: CanvasSprite, texture?: string): void {
+    const version = ++sprite.textureVersion;
+    sprite.texture = texture;
+    // Cached art is ready synchronously, including a sprite's first frame.
+    sprite.image = texture ? this.textureCache.get(texture) : undefined;
+    sprite.textureLoading = !!texture && !sprite.image;
+    if (!sprite.textureLoading || !texture) return;
+
+    this.loadTexture(texture).then(image => {
+      if (this.destroyed || sprite.textureVersion !== version) return;
+      sprite.image = image;
+      sprite.textureLoading = false;
+      this.markDirty();
+    }).catch(error => {
+      if (this.destroyed || sprite.textureVersion !== version) return;
+      sprite.textureLoading = false;
+      console.warn(`Failed to load texture for sprite: ${texture}`, error);
+      this.markDirty();
+    });
   }
 
   updateSprite(sprite: CanvasSprite, props: SpriteProps): void {
@@ -152,22 +167,8 @@ export class CanvasAdapter implements RenderAdapter {
     
     // Handle texture changes
     if (props.texture !== sprite.texture) {
-      sprite.texture = props.texture;
+      this.setSpriteTexture(sprite, props.texture);
       hasChanges = true;
-      if (props.texture) {
-        this.loadTexture(props.texture).then(image => {
-          if (this.destroyed) return;
-          sprite.image = image;
-          this.markDirty();
-        }).catch(error => {
-          if (this.destroyed) return;
-          console.warn(`Failed to load texture for sprite: ${props.texture}`, error);
-          // Sprite will render with placeholder color instead
-          this.markDirty();
-        });
-      } else {
-        sprite.image = undefined;
-      }
     }
     
     if (hasChanges) {
@@ -176,6 +177,8 @@ export class CanvasAdapter implements RenderAdapter {
   }
 
   destroySprite(sprite: CanvasSprite): void {
+    // Ignore callbacks belonging to a sprite that has left the scene.
+    sprite.textureVersion++;
     // Remove references
     if (this.scene) {
       const index = this.scene.children.indexOf(sprite);
@@ -476,7 +479,7 @@ export class CanvasAdapter implements RenderAdapter {
   }
 
   private renderSprite(sprite: CanvasSprite): void {
-    if (!sprite.visible || sprite.alpha <= 0) return;
+    if (!sprite.visible || sprite.alpha <= 0 || sprite.textureLoading) return;
 
     this.ctx.save();
     
@@ -499,7 +502,7 @@ export class CanvasAdapter implements RenderAdapter {
         sprite.height
       );
     } else {
-      // Draw a placeholder rectangle if no texture
+      // Keep the diagnostic placeholder for missing or failed textures only.
       this.ctx.fillStyle = '#FF69B4'; // Hot pink placeholder
       this.ctx.fillRect(-sprite.width / 2, -sprite.height / 2, sprite.width, sprite.height);
     }
