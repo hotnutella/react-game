@@ -33,5 +33,5 @@ window.addEventListener('pagehide', () => {
   root?.unmount();
   root = undefined;
 });
-// A back/forward-cache return starts a fresh session until saving is introduced.
+// A back/forward-cache return restores the last committed local save.
 window.addEventListener('pageshow', mount);

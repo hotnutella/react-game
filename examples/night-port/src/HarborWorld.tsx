@@ -48,10 +48,10 @@ export function HarborWorld({ layout, state, now, selected, onSelect, onCollect,
   const collecting = collectAge < 1300;
   const delivering = deliveryAge < 5000;
   const starting = eventAge('start') < 1600;
-  const ready = !!state.production && now >= state.production.completesAt;
-  const working = !!state.production && !ready;
+  const ready = state.jobs.some(job => now >= job.completesAt);
+  const working = state.jobs.some(job => now < job.completesAt);
   const recommended: HarborLocation = state.goods > 0 ? 'delivery'
-    : state.production || state.materials >= content.recipe.materialCost ? 'workshop' : 'supplier';
+    : state.jobs.length > 0 || state.materials >= content.recipe.materialCost ? 'workshop' : 'supplier';
   const pulse = (Math.sin(now / 450) + 1) / 2;
   const cargoSize = 64 * propScale;
   const purchaseProgress = ease(clamp(purchaseAge / 1800));
@@ -64,7 +64,8 @@ export function HarborWorld({ layout, state, now, selected, onSelect, onCollect,
   const boatHeight = boatWidth / 2;
   const boatX = px(1250) - boatWidth / 2 + boatTravel;
   const boatY = py(680) - boatHeight / 2 + Math.sin(now / 1100) * 2;
-  const secondsLeft = state.production ? Math.max(0, Math.ceil((state.production.completesAt - now) / 1000)) : 0;
+  const nextJob = state.jobs.filter(job => job.completesAt > now).sort((a, b) => a.completesAt - b.completesAt)[0];
+  const secondsLeft = nextJob ? Math.ceil((nextJob.completesAt - now) / 1000) : 0;
   const locationIds = Object.keys(LOCATIONS) as HarborLocation[];
 
   return <>
@@ -167,7 +168,7 @@ export function HarborWorld({ layout, state, now, selected, onSelect, onCollect,
     {delivering && deliveryAge < 2200 && px(1250) > 24 && px(1250) < layout.width - 24 &&
       <Text x={Math.max(8, Math.min(layout.width - 148, px(1250) - 70))}
         y={py(660) - clamp(deliveryAge / 2200) * 35} width={140} height={26}
-        text={`+${content.smallContract.moneyReward} credits`} align="center" fontSize={20} fontWeight={700}
+        text={`+${events.delivery?.amount ?? content.smallContract.moneyReward} credits`} align="center" fontSize={20} fontWeight={700}
         color="#f4d58e" alpha={1 - clamp((deliveryAge - 1100) / 1100)} />}
   </>;
 }

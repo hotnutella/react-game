@@ -24,20 +24,28 @@ try {
   fs.rmSync(compiled, { recursive: true, force: true });
 }
 
-const { applyAction, createInitialState, getActionAvailability, NIGHT_PORT_CONFIG: config } = game;
+const {
+  applyAction, createInitialState, getActionAvailability, getProductionDuration,
+  getWorkbenchCount, isValidState, NIGHT_PORT_CONFIG: config,
+} = game;
 const initialTime = 1_000_000;
 
 function freezeState(state) {
-  if (state.production) Object.freeze(state.production);
-  return Object.freeze(state);
+  if (state && typeof state === 'object') {
+    for (const value of Object.values(state)) freezeState(value);
+    Object.freeze(state);
+  }
+  return state;
 }
 
 function apply(state, action, now = initialTime) {
   const snapshot = JSON.stringify(state);
+  assert.equal(getActionAvailability(state, action, now).allowed, true);
   const result = applyAction(freezeState(state), action, now);
   assert.equal(JSON.stringify(state), snapshot, 'The previous state remains unchanged.');
   assert.equal(result.ok, true, result.message);
   assert.notEqual(result.state, state);
+  assert.equal(isValidState(result.state), true, 'Every successful action produces valid saveable progress.');
   return result.state;
 }
 
@@ -61,19 +69,22 @@ function startJob(state = createInitialState(), now = initialTime) {
 test('the small-contract loop earns 15 credits and one reputation', () => {
   const initial = createInitialState();
   assert.deepEqual(initial, {
-    money: 100, reputation: 0, materials: 0, goods: 0, production: null, nextJobId: 1,
+    money: 100, reputation: 0, materials: 0, goods: 0, jobs: [], nextJobId: 1,
+    upgrades: { tools: false, secondWorkbench: false }, nextErrandAt: 0,
   });
+  assert.equal(getWorkbenchCount(initial), 1);
+  assert.equal(getProductionDuration(initial), 20_000);
   let state = apply(initial, { type: 'buyMaterials', quantity: 2 });
   assert.equal(state.money, 80);
   assert.equal(state.materials, 2);
   state = apply(state, { type: 'startProduction' });
   assert.equal(state.materials, 0);
-  assert.equal(state.production.startedAt, initialTime);
-  assert.equal(state.production.completesAt, initialTime + 20_000);
-  const job = state.production;
+  assert.equal(state.jobs[0].startedAt, initialTime);
+  assert.equal(state.jobs[0].completesAt, initialTime + 20_000);
+  const job = state.jobs[0];
   reject(state, { type: 'collectProduction', jobId: job.id }, job.completesAt - 1);
   state = apply(state, { type: 'collectProduction', jobId: job.id }, job.completesAt);
-  assert.equal(state.production, null);
+  assert.deepEqual(state.jobs, []);
   assert.equal(state.goods, 1);
   state = apply(state, { type: 'fulfillSmallContract' }, job.completesAt);
   assert.equal(state.money, 115);
@@ -86,8 +97,8 @@ test('three complete contracts produce the agreed opening balance', () => {
   let now = initialTime;
   for (let i = 0; i < 3; i++) {
     state = startJob(state, now);
-    now = state.production.completesAt;
-    state = apply(state, { type: 'collectProduction', jobId: state.production.id }, now);
+    now = state.jobs[0].completesAt;
+    state = apply(state, { type: 'collectProduction', jobId: state.jobs[0].id }, now);
     state = apply(state, { type: 'fulfillSmallContract' }, now);
   }
   assert.equal(now - initialTime, 60_000);
@@ -109,18 +120,18 @@ test('purchases require positive safe integers and sufficient credits', () => {
   reject(spent, { type: 'buyMaterials', quantity: 1 });
 });
 
-test('production requires its materials and holds one slot until collection', () => {
+test('production requires its materials and holds a workbench until collection', () => {
   reject(createInitialState(), { type: 'startProduction' });
   const state = startJob();
   reject(state, { type: 'startProduction' });
-  reject(state, { type: 'startProduction' }, state.production.completesAt + 1);
-  reject(state, { type: 'collectProduction', jobId: 'missing-job' }, state.production.completesAt);
+  reject(state, { type: 'startProduction' }, state.jobs[0].completesAt + 1);
+  reject(state, { type: 'collectProduction', jobId: 'missing-job' }, state.jobs[0].completesAt);
   reject(createInitialState(), { type: 'fulfillSmallContract' });
 });
 
 test('late completion uses the timestamp and grants cargo exactly once', () => {
   let state = startJob();
-  const job = state.production;
+  const job = state.jobs[0];
   const later = job.completesAt + 86_400_000;
   state = apply(state, { type: 'collectProduction', jobId: job.id }, later);
   reject(state, { type: 'collectProduction', jobId: job.id }, later);
@@ -132,25 +143,172 @@ test('late completion uses the timestamp and grants cargo exactly once', () => {
 
 test('stale collection actions cannot collect a later job, even at the same start timestamp', () => {
   let state = startJob();
-  const firstId = state.production.id;
-  state = apply(state, { type: 'collectProduction', jobId: firstId }, state.production.completesAt);
+  const firstId = state.jobs[0].id;
+  state = apply(state, { type: 'collectProduction', jobId: firstId }, state.jobs[0].completesAt);
   state = startJob(state, initialTime);
-  assert.notEqual(state.production.id, firstId);
-  const readyAt = state.production.completesAt;
+  assert.notEqual(state.jobs[0].id, firstId);
+  const readyAt = state.jobs[0].completesAt;
   reject(state, { type: 'collectProduction', jobId: firstId }, readyAt);
-  state = apply(state, { type: 'collectProduction', jobId: state.production.id }, readyAt);
+  state = apply(state, { type: 'collectProduction', jobId: state.jobs[0].id }, readyAt);
   assert.equal(state.goods, 2);
+});
+
+test('the large contract unlocks at exactly two reputation and spends three cargo once', () => {
+  const action = { type: 'fulfillLargeContract' };
+  reject({ ...createInitialState(), reputation: 1, goods: 3 }, action);
+  reject({ ...createInitialState(), reputation: 2, goods: 2 }, action);
+  const state = apply({ ...createInitialState(), reputation: 2, goods: 3 }, action);
+  assert.equal(state.money, 220);
+  assert.equal(state.reputation, 6);
+  assert.equal(state.goods, 0);
+  reject(state, action);
+});
+
+test('both upgrades enforce reputation and exact cost, and may only be bought once', () => {
+  for (const [upgrade, reputation, cost] of [['tools', 3, 100], ['secondWorkbench', 6, 150]]) {
+    const action = { type: 'buyUpgrade', upgrade };
+    reject({ ...createInitialState(), reputation: reputation - 1, money: cost }, action);
+    reject({ ...createInitialState(), reputation, money: cost - 1 }, action);
+    const initial = { ...createInitialState(), reputation, money: cost };
+    const state = apply(initial, action);
+    assert.equal(state.money, 0);
+    assert.equal(state.reputation, reputation);
+    assert.equal(state.upgrades[upgrade], true);
+    assert.equal(initial.upgrades[upgrade], false);
+    reject({ ...state, money: cost }, action);
+  }
+  for (const upgrade of ['unknown', 'toString', '__proto__', null, undefined]) {
+    reject({ ...createInitialState(), reputation: 6, money: 500 }, { type: 'buyUpgrade', upgrade });
+  }
+});
+
+test('tools change new jobs to twelve seconds while a running job keeps its deadline', () => {
+  let state = startJob({ ...createInitialState(), reputation: 3, money: 140 });
+  const oldJob = state.jobs[0];
+  state = apply(state, { type: 'buyUpgrade', upgrade: 'tools' }, initialTime + 5_000);
+  assert.equal(state.jobs[0], oldJob);
+  assert.equal(oldJob.completesAt, initialTime + 20_000);
+  assert.equal(getProductionDuration(state), 12_000);
+  reject(state, { type: 'collectProduction', jobId: oldJob.id }, initialTime + 12_000);
+  state = apply(state, { type: 'collectProduction', jobId: oldJob.id }, oldJob.completesAt);
+  state = startJob(state, oldJob.completesAt);
+  const newJob = state.jobs[0];
+  assert.equal(newJob.completesAt - newJob.startedAt, 12_000);
+  reject(state, { type: 'collectProduction', jobId: newJob.id }, newJob.completesAt - 1);
+  state = apply(state, { type: 'collectProduction', jobId: newJob.id }, newJob.completesAt);
+  assert.equal(state.goods, 2);
+});
+
+test('the second workbench allows independent jobs and collection in either order', () => {
+  let state = startJob({ ...createInitialState(), reputation: 6, money: 250 });
+  const first = state.jobs[0];
+  state = apply(state, { type: 'buyUpgrade', upgrade: 'secondWorkbench' });
+  assert.equal(getWorkbenchCount(state), 2);
+  state = startJob(state, initialTime + 1_000);
+  const second = state.jobs[1];
+  assert.notEqual(second.id, first.id);
+  assert.equal(state.jobs[0], first);
+  state = apply(state, { type: 'buyMaterials', quantity: 2 });
+  reject(state, { type: 'startProduction' }, second.completesAt);
+  state = apply(state, { type: 'collectProduction', jobId: second.id }, second.completesAt);
+  assert.deepEqual(state.jobs, [first]);
+  assert.equal(state.goods, 1);
+  reject(state, { type: 'collectProduction', jobId: second.id }, second.completesAt);
+  state = apply(state, { type: 'startProduction' }, second.completesAt);
+  const replacement = state.jobs[1];
+  assert.notEqual(replacement.id, second.id);
+  state = apply(state, { type: 'collectProduction', jobId: first.id }, second.completesAt);
+  assert.deepEqual(state.jobs, [replacement]);
+  assert.equal(state.goods, 2);
+  reject(state, { type: 'collectProduction', jobId: first.id }, replacement.completesAt);
+  state = apply(state, { type: 'collectProduction', jobId: replacement.id }, replacement.completesAt);
+  assert.equal(state.goods, 3);
+  assert.deepEqual(state.jobs, []);
+});
+
+test('errands restore working capital with an exact twenty-second cooldown and no material cost', () => {
+  let state = { ...createInitialState(), money: 0 };
+  reject(state, { type: 'buyMaterials', quantity: 2 });
+  state = apply(state, { type: 'runErrand' }, 0);
+  assert.equal(state.money, 10);
+  assert.equal(state.nextErrandAt, 20_000);
+  assert.equal(state.materials, 0);
+  assert.equal(state.goods, 0);
+  assert.equal(state.reputation, 0);
+  reject(state, { type: 'runErrand' }, 0);
+  reject(state, { type: 'runErrand' }, 19_999);
+  state = apply(state, { type: 'runErrand' }, 20_000);
+  assert.equal(state.money, 20);
+  assert.equal(state.nextErrandAt, 40_000);
+  state = startJob(state, 20_000);
+  assert.equal(state.money, 0);
+  assert.equal(state.jobs.length, 1);
+  state = apply(state, { type: 'runErrand' }, 200_000);
+  assert.equal(state.money, 10, 'Offline time never grants unclaimed errand rewards.');
+  assert.equal(state.nextErrandAt, 220_000);
+});
+
+test('a complete opening playthrough reaches tools, a large contract, and parallel upgraded production', () => {
+  let state = createInitialState();
+  let now = initialTime;
+  const produceCargo = () => {
+    state = startJob(state, now);
+    now = state.jobs[0].completesAt;
+    state = apply(state, { type: 'collectProduction', jobId: state.jobs[0].id }, now);
+  };
+  const earnWorkingCapital = (required) => {
+    while (state.money < required) {
+      now = Math.max(now, state.nextErrandAt);
+      state = apply(state, { type: 'runErrand' }, now);
+    }
+  };
+  for (let i = 0; i < 3; i++) {
+    produceCargo();
+    state = apply(state, { type: 'fulfillSmallContract' }, now);
+  }
+  state = apply(state, { type: 'buyUpgrade', upgrade: 'tools' }, now);
+  assert.equal(state.money, 45);
+  for (let i = 0; i < 3; i++) {
+    earnWorkingCapital(20);
+    const startedAt = now;
+    produceCargo();
+    assert.equal(now - startedAt, 12_000);
+  }
+  state = apply(state, { type: 'fulfillLargeContract' }, now);
+  assert.equal(state.money, 125);
+  assert.equal(state.reputation, 7);
+  earnWorkingCapital(150);
+  state = apply(state, { type: 'buyUpgrade', upgrade: 'secondWorkbench' }, now);
+  assert.equal(state.money, 5);
+  earnWorkingCapital(40);
+  state = apply(state, { type: 'buyMaterials', quantity: 4 }, now);
+  state = apply(state, { type: 'startProduction' }, now);
+  state = apply(state, { type: 'startProduction' }, now);
+  assert.equal(state.jobs.length, 2);
+  now += 12_000;
+  for (const job of state.jobs) {
+    assert.equal(job.completesAt, now);
+    state = apply(state, { type: 'collectProduction', jobId: job.id }, now);
+  }
+  assert.deepEqual(state.upgrades, { tools: true, secondWorkbench: true });
+  assert.equal(state.goods, 2);
+  assert.equal(state.money, 5);
+  assert.deepEqual(state.jobs, []);
 });
 
 test('all resource and timestamp overflows are rejected before any cost is paid', () => {
   const max = Number.MAX_SAFE_INTEGER;
   reject({ ...createInitialState(), materials: max }, { type: 'buyMaterials', quantity: 1 });
-  reject({ ...createInitialState(), goods: 1, money: max }, { type: 'fulfillSmallContract' });
-  reject({ ...createInitialState(), goods: 1, reputation: max }, { type: 'fulfillSmallContract' });
+  for (const type of ['fulfillSmallContract', 'fulfillLargeContract']) {
+    reject({ ...createInitialState(), reputation: 2, goods: 3, money: max }, { type });
+    reject({ ...createInitialState(), goods: 3, reputation: max }, { type });
+  }
   reject({ ...createInitialState(), materials: 2 }, { type: 'startProduction' }, max);
   reject({ ...createInitialState(), materials: 2, nextJobId: max }, { type: 'startProduction' });
+  reject({ ...createInitialState(), money: max }, { type: 'runErrand' });
+  reject(createInitialState(), { type: 'runErrand' }, max);
   const state = startJob();
-  reject({ ...state, goods: max }, { type: 'collectProduction', jobId: state.production.id }, state.production.completesAt);
+  reject({ ...state, goods: max }, { type: 'collectProduction', jobId: state.jobs[0].id }, state.jobs[0].completesAt);
 });
 
 test('invalid state, time, and unknown actions are rejected without mutation', () => {
@@ -158,11 +316,68 @@ test('invalid state, time, and unknown actions are rejected without mutation', (
   for (const now of [-1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
     reject(createInitialState(), buy, now);
   }
-  for (const field of ['money', 'reputation', 'materials', 'goods', 'nextJobId']) {
-    reject({ ...createInitialState(), [field]: -1 }, buy);
+  for (const field of ['money', 'reputation', 'materials', 'goods', 'nextJobId', 'nextErrandAt']) {
+    for (const value of [-1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, '1', null, undefined]) {
+      const state = { ...createInitialState(), [field]: value };
+      assert.equal(isValidState(state), false);
+      reject(state, buy);
+    }
   }
-  reject(createInitialState(), { type: 'unknown' });
-  reject(createInitialState(), null);
+  reject({ ...createInitialState(), nextJobId: 0 }, buy);
+  for (const state of [null, undefined, [], 1, 'state', {}]) {
+    assert.equal(isValidState(state), false);
+    reject(state, buy);
+  }
+  for (const action of [{ type: 'unknown' }, {}, [], null, undefined, 0, 'buyMaterials']) {
+    reject(createInitialState(), action);
+  }
   assert.equal(config.material.unitPrice, 10);
   assert.equal(config.recipe.durationMs, 20_000);
+});
+
+test('untrusted saves must have valid upgrade flags and may not exceed their workbench capacity', () => {
+  for (const upgrades of [null, [], {}, { tools: true }, { secondWorkbench: true },
+    { tools: 1, secondWorkbench: false }, { tools: false, secondWorkbench: 'true' }]) {
+    assert.equal(isValidState({ ...createInitialState(), upgrades }), false);
+  }
+  for (const jobs of [undefined, null, {}, [null], new Array(1)]) {
+    assert.equal(isValidState({ ...createInitialState(), jobs }), false);
+  }
+  const state = startJob();
+  const job = state.jobs[0];
+  const jobs = [job, { ...job, id: 'production-2' }];
+  assert.equal(isValidState({ ...state, jobs, nextJobId: 3 }), false);
+  const parallel = { ...state, jobs, nextJobId: 3, upgrades: { tools: false, secondWorkbench: true } };
+  assert.equal(isValidState(parallel), true);
+  assert.equal(isValidState({ ...parallel, jobs: [...jobs, { ...job, id: 'production-3' }], nextJobId: 4 }), false);
+  assert.equal(isValidState({ ...parallel, jobs: [job, { ...job }] }), false);
+});
+
+test('untrusted production jobs require canonical unique IDs, recipe output, and valid fixed durations', () => {
+  const state = startJob();
+  const job = state.jobs[0];
+  for (const id of ['', 'production-0', 'production-01', 'production--1', 'production-1.0',
+    'production-1e0', 'production-1\n', 'production-2', 'production-9007199254740992', 'other-1', 1, null]) {
+    assert.equal(isValidState({ ...state, jobs: [{ ...job, id }] }), false, `Reject ID ${id}`);
+  }
+  for (const goodsProduced of [0, 2, 0.5, '1', null, Infinity]) {
+    assert.equal(isValidState({ ...state, jobs: [{ ...job, goodsProduced }] }), false);
+  }
+  for (const startedAt of [-1, 1.5, Infinity, '1000000']) {
+    assert.equal(isValidState({ ...state, jobs: [{ ...job, startedAt }] }), false);
+  }
+  for (const completesAt of [-1, 1.5, Infinity, '1020000', initialTime, initialTime + 19_999, initialTime + 12_000]) {
+    assert.equal(isValidState({ ...state, jobs: [{ ...job, completesAt }] }), false);
+  }
+  const withTools = { ...state, upgrades: { tools: true, secondWorkbench: false } };
+  assert.equal(isValidState(withTools), true, 'Tools do not invalidate an older twenty-second job.');
+  assert.equal(isValidState({ ...withTools, jobs: [{ ...job, completesAt: initialTime + 12_000 }] }), true);
+});
+
+test('fresh initial states do not share mutable collections or upgrade flags', () => {
+  const first = createInitialState();
+  const second = createInitialState();
+  assert.notEqual(first.jobs, second.jobs);
+  assert.notEqual(first.upgrades, second.upgrades);
+  assert.deepEqual(first, second);
 });
