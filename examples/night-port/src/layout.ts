@@ -1,39 +1,53 @@
 export type HarborLocation = 'supplier' | 'workshop' | 'delivery';
+export type WorldTarget = 'supplies' | 'bench1' | 'bench2' | 'tools' | 'errand' | 'smallContract' | 'largeContract';
 export interface WorldEvent {
-  kind: 'purchase' | 'start' | 'collect' | 'delivery';
+  kind: 'purchase' | 'start' | 'collect' | 'delivery' | 'errand' | 'tools' | 'bench';
   startedAt: number;
   amount: number;
+  cargo?: number;
+  jobId?: string;
+  target?: 'bench1' | 'bench2';
 }
 export type WorldEvents = Partial<Record<WorldEvent['kind'], WorldEvent>>;
 
-export const LOCATIONS: Record<HarborLocation, { name: string; number: string; x: number; y: number }> = {
-  supplier: { name: 'Supplier', number: '01', x: 0.18, y: 0.53 },
-  workshop: { name: 'Workshop', number: '02', x: 0.52, y: 0.42 },
-  delivery: { name: 'Delivery pier', number: '03', x: 0.82, y: 0.59 },
+export const WORLD_TARGETS: Record<WorldTarget, { x: number; y: number; location: HarborLocation }> = {
+  supplies: { x: 330, y: 500, location: 'supplier' },
+  bench1: { x: 725, y: 530, location: 'workshop' },
+  bench2: { x: 915, y: 585, location: 'workshop' },
+  tools: { x: 815, y: 420, location: 'workshop' },
+  errand: { x: 480, y: 610, location: 'supplier' },
+  smallContract: { x: 1210, y: 650, location: 'delivery' },
+  largeContract: { x: 1350, y: 535, location: 'delivery' },
 };
 
-export function getScreenLayout(width: number, location: HarborLocation = 'supplier') {
+export const LOCATIONS: Record<HarborLocation, { name: string; number: string; x: number; y: number }> = {
+  supplier: { name: 'Supply skiff', number: '01', x: 0.26, y: 0.53 },
+  workshop: { name: 'Packing yard', number: '02', x: 0.53, y: 0.52 },
+  delivery: { name: 'East pier', number: '03', x: 0.82, y: 0.59 },
+};
+
+/** Fill the viewport with the harbor; portrait screens pan between its locations. */
+export function getScreenLayout(width: number, height = 800) {
   const compact = width < 900;
   const padding = compact ? 14 : 24;
-  const worldY = compact ? 112 : 82;
-  const artWidth = compact ? Math.max(660, width * 1.5) : width;
+  const artWidth = Math.max(width, height * 1.5, compact ? 900 : 0);
   const worldHeight = artWidth * 2 / 3;
-  const tabsY = worldY + worldHeight - 56;
-  const panelY = compact ? worldY + worldHeight + 8 : worldY + worldHeight - 166;
-  const panelHeight = location === 'workshop' ? (compact ? 830 : 470)
-    : location === 'delivery' ? (compact ? 446 : 266) : (compact ? 446 : 266);
-  const footerY = panelY + panelHeight + 12;
-  return { compact, padding, artWidth, worldY, worldHeight, tabsY, panelY, panelHeight,
-    footerY, width, height: footerY + 108 };
+  const worldY = (height - worldHeight) / 2;
+  return { compact, padding, artWidth, worldY, worldHeight, width, height,
+    tabsY: height - 66 };
 }
 
 export type ScreenLayout = ReturnType<typeof getScreenLayout>;
 
-export function getViewportWidth() {
-  return Math.max(320, Math.min(1440, window.innerWidth));
+export function getViewportSize() {
+  return {
+    width: Math.max(320, document.documentElement.clientWidth),
+    height: Math.max(320, window.innerHeight),
+  };
 }
 
 export function getWorldOffset(layout: ScreenLayout, location: HarborLocation) {
+  if (layout.artWidth <= layout.width) return 0;
   return Math.max(layout.width - layout.artWidth,
     Math.min(0, layout.width / 2 - LOCATIONS[location].x * layout.artWidth));
 }

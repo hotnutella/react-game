@@ -25,7 +25,9 @@ test('production artifact contains local scripts and harbor artwork for static h
   }
   const textures = fs.readdirSync(path.join(dist, 'assets'));
   assert.ok(textures.some((name) => /^harbor-world\..+\.png$/.test(name)));
-  for (const asset of ['material-crate', 'cargo-crate', 'worker', 'smoke', 'work-light', 'ripple', 'delivery-boat']) {
+  assert.ok(textures.some((name) => /^packing-bench\..+\.png$/.test(name)));
+  for (const asset of ['material-crate', 'cargo-crate', 'smoke', 'work-light', 'ripple', 'delivery-boat',
+    'bench-site', 'courier-post', 'crew-arm', 'crew-body', 'crew-leg', 'gull', 'hammer', 'spark', 'tool-rack']) {
     assert.ok(textures.some((name) => name.startsWith(asset + '.') && name.endsWith('.svg')), asset);
   }
 });

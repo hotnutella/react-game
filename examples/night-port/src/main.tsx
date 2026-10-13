@@ -1,28 +1,28 @@
 import { Layer, render, type RenderRoot } from 'react-game';
 import { NightPort } from './NightPort';
-import { getScreenLayout, getViewportWidth } from './layout';
+import { getViewportSize } from './layout';
 
 const canvas = document.createElement('canvas');
-canvas.width = getViewportWidth();
-canvas.height = getScreenLayout(canvas.width).height;
-canvas.setAttribute('aria-label', 'Night Port: select the supplier, workshop, or east pier in the harbor to trade and prepare cargo.');
+let viewport = getViewportSize();
+canvas.width = viewport.width;
+canvas.height = viewport.height;
+canvas.setAttribute('aria-label', 'Night Port: tap supplies, packing benches, the courier, or boats in the harbor.');
 document.body.appendChild(canvas);
 
 let root: RenderRoot | undefined;
-let currentWidth = canvas.width;
 function screen() {
-  return <Layer name="ui"><NightPort width={currentWidth} /></Layer>;
+  return <Layer name="ui"><NightPort width={viewport.width} height={viewport.height} /></Layer>;
 }
 function resize() {
-  const width = getViewportWidth();
-  if (width !== currentWidth) {
-    currentWidth = width;
+  const next = getViewportSize();
+  if (next.width !== viewport.width || next.height !== viewport.height) {
+    viewport = next;
     root?.update(screen());
   }
 }
 function mount() {
   if (root) return;
-  currentWidth = getViewportWidth();
+  viewport = getViewportSize();
   root = render(screen(), canvas);
   window.addEventListener('resize', resize);
 }
