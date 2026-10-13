@@ -26,7 +26,7 @@ try {
 
 const {
   applyAction, createInitialState, getActionAvailability, getProductionDuration,
-  getWorkbenchCount, isValidState, NIGHT_PORT_CONFIG: config,
+  getWorkbenchCount, isValidState, NIGHT_PORT_CONFIG: config, WORKSHOP_CONFIG: workshop,
 } = game;
 const initialTime = 1_000_000;
 
@@ -69,7 +69,7 @@ function startJob(state = createInitialState(), now = initialTime) {
 test('the small-contract loop earns 15 credits and one reputation', () => {
   const initial = createInitialState();
   assert.deepEqual(initial, {
-    money: 100, reputation: 0, materials: 0, goods: 0, jobs: [], nextJobId: 1,
+    money: 100, reputation: 0, materials: 0, goods: 0, specialGoods: 0, jobs: [], nextJobId: 1,
     upgrades: { tools: false, secondWorkbench: false }, nextErrandAt: 0,
   });
   assert.equal(getWorkbenchCount(initial), 1);
@@ -316,7 +316,7 @@ test('invalid state, time, and unknown actions are rejected without mutation', (
   for (const now of [-1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
     reject(createInitialState(), buy, now);
   }
-  for (const field of ['money', 'reputation', 'materials', 'goods', 'nextJobId', 'nextErrandAt']) {
+  for (const field of ['money', 'reputation', 'materials', 'goods', 'specialGoods', 'nextJobId', 'nextErrandAt']) {
     for (const value of [-1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, '1', null, undefined]) {
       const state = { ...createInitialState(), [field]: value };
       assert.equal(isValidState(state), false);
@@ -380,4 +380,142 @@ test('fresh initial states do not share mutable collections or upgrade flags', (
   assert.notEqual(first.jobs, second.jobs);
   assert.notEqual(first.upgrades, second.upgrades);
   assert.deepEqual(first, second);
+});
+
+test('the second recipe costs more materials, finishes faster, and unlocks after one reputation', () => {
+  const action = { type: 'startProduction', recipeId: 'specialty' };
+  assert.ok(config.specialRecipe.materialCost > config.recipe.materialCost);
+  assert.ok(config.specialRecipe.durationMs < config.recipe.durationMs);
+  reject({ ...createInitialState(), materials: 3 }, action);
+  reject({ ...createInitialState(), reputation: 1, materials: 2 }, action);
+  const state = apply({ ...createInitialState(), reputation: 1, materials: 3 }, action);
+  assert.equal(state.materials, 0);
+  assert.deepEqual(state.jobs[0], {
+    id: 'production-1', recipeId: 'specialty', startedAt: initialTime,
+    completesAt: initialTime + 10_000, goodsProduced: 1,
+  });
+  reject(state, { type: 'collectProduction', jobId: state.jobs[0].id }, initialTime + 9_999);
+  for (const recipeId of ['', 'unknown', 'toString', null, 1]) {
+    reject({ ...createInitialState(), reputation: 1, materials: 3 }, { type: 'startProduction', recipeId });
+  }
+});
+
+test('parallel recipes keep inventory separate and pay the new contract exactly once', () => {
+  let state = {
+    ...createInitialState(), reputation: 1, materials: 5,
+    upgrades: { tools: false, secondWorkbench: true },
+  };
+  state = apply(state, { type: 'startProduction' });
+  const cargo = state.jobs[0];
+  assert.equal(cargo.recipeId, 'cargo', 'The legacy command still starts the original recipe.');
+  state = apply(state, { type: 'startProduction', recipeId: 'specialty' });
+  const lantern = state.jobs[1];
+  assert.equal(state.materials, 0);
+  assert.equal(cargo.completesAt, initialTime + 20_000);
+  state = apply(state, { type: 'collectProduction', jobId: lantern.id }, lantern.completesAt);
+  assert.equal(state.specialGoods, 1);
+  assert.equal(state.goods, 0);
+  assert.deepEqual(state.jobs, [cargo]);
+  reject(state, { type: 'collectProduction', jobId: lantern.id }, lantern.completesAt);
+  reject(state, { type: 'fulfillSmallContract' }, lantern.completesAt);
+  state = apply(state, { type: 'collectProduction', jobId: cargo.id }, cargo.completesAt);
+  state = apply(state, { type: 'fulfillSpecialContract' }, cargo.completesAt);
+  assert.equal(state.money, 160);
+  assert.equal(state.reputation, 3);
+  assert.equal(state.specialGoods, 0);
+  assert.equal(state.goods, 1);
+  reject(state, { type: 'fulfillSpecialContract' }, cargo.completesAt);
+  state = apply(state, { type: 'fulfillSmallContract' }, cargo.completesAt);
+  assert.equal(state.money, 195);
+  assert.equal(state.reputation, 4);
+  assert.equal(state.goods, 0);
+});
+
+test('specialty upgrades only change new jobs and specialty rewards enforce their own guards', () => {
+  let state = apply({ ...createInitialState(), reputation: 3, materials: 6 }, {
+    type: 'startProduction', recipeId: 'specialty',
+  });
+  const oldJob = state.jobs[0];
+  state = apply(state, { type: 'buyUpgrade', upgrade: 'tools' }, initialTime + 1_000);
+  assert.equal(state.jobs[0], oldJob);
+  assert.equal(getProductionDuration(state, 'specialty'), 6_000);
+  assert.equal(oldJob.completesAt, initialTime + 10_000);
+  reject(state, { type: 'collectProduction', jobId: oldJob.id }, initialTime + 6_000);
+  state = apply(state, { type: 'collectProduction', jobId: oldJob.id }, oldJob.completesAt);
+  state = apply(state, { type: 'startProduction', recipeId: 'specialty' }, oldJob.completesAt);
+  assert.equal(state.jobs[0].completesAt - state.jobs[0].startedAt, 6_000);
+  const max = Number.MAX_SAFE_INTEGER;
+  const specialContract = { type: 'fulfillSpecialContract' };
+  reject({ ...createInitialState(), specialGoods: 1 }, specialContract);
+  reject({ ...createInitialState(), reputation: 1, goods: 10 }, specialContract);
+  reject({ ...createInitialState(), reputation: 1, specialGoods: 1, money: max }, specialContract);
+  reject({ ...createInitialState(), reputation: max, specialGoods: 1 }, specialContract);
+  reject({ ...state, specialGoods: max }, {
+    type: 'collectProduction', jobId: state.jobs[0].id,
+  }, state.jobs[0].completesAt);
+  reject({ ...createInitialState(), reputation: 1, materials: 3 }, {
+    type: 'startProduction', recipeId: 'specialty',
+  }, max);
+});
+
+test('alternate content runs both recipes and upgrade timing through the same rules', () => {
+  let state = createInitialState(workshop);
+  let time = initialTime;
+  const act = (action) => {
+    const previous = state;
+    const snapshot = JSON.stringify(state);
+    assert.equal(getActionAvailability(state, action, time, workshop).allowed, true);
+    const result = applyAction(freezeState(state), action, time, workshop);
+    assert.equal(result.ok, true, result.message);
+    state = result.state;
+    assert.equal(JSON.stringify(previous), snapshot);
+    assert.equal(isValidState(state, workshop), true);
+  };
+  assert.equal(state.money, 90);
+  act({ type: 'buyMaterials', quantity: 3 });
+  assert.equal(state.money, 72);
+  act({ type: 'startProduction' });
+  assert.equal(state.jobs[0].goodsProduced, 2);
+  assert.equal(state.jobs[0].completesAt - time, 16_000);
+  assert.equal(isValidState(state), false, 'A workshop job cannot be interpreted as Night Port cargo.');
+  time = state.jobs[0].completesAt;
+  act({ type: 'collectProduction', jobId: state.jobs[0].id });
+  assert.equal(state.goods, 2);
+  act({ type: 'fulfillSmallContract' });
+  assert.equal(state.money, 102);
+  assert.equal(state.reputation, 1);
+  act({ type: 'buyMaterials', quantity: 4 });
+  act({ type: 'startProduction', recipeId: 'specialty' });
+  assert.equal(state.jobs[0].completesAt - time, 8_000);
+  time = state.jobs[0].completesAt;
+  act({ type: 'collectProduction', jobId: state.jobs[0].id });
+  act({ type: 'fulfillSpecialContract' });
+  assert.equal(state.money, 132);
+  assert.equal(state.reputation, 3);
+  assert.equal(state.goods, 0);
+  assert.equal(state.specialGoods, 0);
+  act({ type: 'buyUpgrade', upgrade: 'tools' });
+  assert.equal(state.money, 52);
+  assert.equal(getProductionDuration(state, 'cargo', workshop), 10_000);
+  assert.equal(getProductionDuration(state, 'specialty', workshop), 5_000);
+  act({ type: 'runErrand' });
+  assert.equal(state.money, 64);
+  assert.equal(state.nextErrandAt, time + 18_000);
+});
+
+test('saved jobs require a recognized recipe and the corresponding output and fixed duration', () => {
+  const state = apply({ ...createInitialState(), reputation: 1, materials: 3 }, {
+    type: 'startProduction', recipeId: 'specialty',
+  });
+  const job = state.jobs[0];
+  for (const recipeId of [undefined, null, 'other', 'cargo']) {
+    assert.equal(isValidState({ ...state, jobs: [{ ...job, recipeId }] }), false);
+  }
+  for (const goodsProduced of [0, 2, '1']) {
+    assert.equal(isValidState({ ...state, jobs: [{ ...job, goodsProduced }] }), false);
+  }
+  for (const duration of [6_000, 9_999, 12_000, 20_000]) {
+    assert.equal(isValidState({ ...state, jobs: [{ ...job, completesAt: initialTime + duration }] }), false);
+  }
+  assert.equal(isValidState({ ...state, reputation: 0 }), false);
 });

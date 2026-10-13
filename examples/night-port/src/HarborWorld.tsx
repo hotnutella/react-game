@@ -2,6 +2,7 @@ import { Button, Panel, Sprite, Text } from 'react-game';
 import harbor from './assets/harbor-world.png';
 import materialCrate from './assets/world/material-crate.svg';
 import cargoCrate from './assets/world/cargo-crate.svg';
+import lantern from './assets/world/signal-lantern.svg';
 import packingBench from './assets/world/packing-bench.png';
 import benchSite from './assets/world/bench-site.svg';
 import toolRack from './assets/world/tool-rack.svg';
@@ -12,11 +13,12 @@ import ripple from './assets/world/ripple.svg';
 import deliveryBoat from './assets/world/delivery-boat.svg';
 import spark from './assets/world/spark.svg';
 import gull from './assets/world/gull.svg';
-import { NIGHT_PORT_CONFIG as content, type GameAction, type GameState, type ProductionJob } from './game';
+import { type GameContent, type GameAction, type GameState, type ProductionJob } from './game';
 import { WORLD_TARGETS, type HarborLocation, type ScreenLayout, type WorldEvents, type WorldTarget } from './layout';
 import { clamp, CrewMember, ease, pathPosition } from './HarborEffects';
 
 export interface HarborWorldProps {
+  content: GameContent;
   layout: ScreenLayout;
   state: GameState;
   benchJobs: readonly (ProductionJob | undefined)[];
@@ -37,17 +39,17 @@ const transparent = {
 const targets = Object.keys(WORLD_TARGETS) as WorldTarget[];
 const targetNames: Record<WorldTarget, string> = {
   supplies: 'Supply stall', bench1: 'Packing bench', bench2: 'Second bench',
-  tools: 'Tool chest', errand: 'Courier post', smallContract: 'Dockside boat', largeContract: 'Freighter cargo',
+  tools: 'Tool chest', errand: 'Courier post', smallContract: 'Dockside boat', largeContract: 'Freighter cargo', specialContract: 'Beacon landing',
 };
 const regions: Record<WorldTarget, { width: number; height: number }> = {
   supplies: { width: 170, height: 124 }, bench1: { width: 175, height: 154 },
   bench2: { width: 175, height: 154 }, tools: { width: 114, height: 138 },
   errand: { width: 112, height: 130 }, smallContract: { width: 226, height: 125 },
-  largeContract: { width: 145, height: 135 },
+  largeContract: { width: 145, height: 135 }, specialContract: { width: 95, height: 112 },
 };
 
 /** Animation reads the session clock and independent action events; it never grants resources. */
-export function HarborWorld({ layout, state, benchJobs, now, selected, onSelect, onInspect,
+export function HarborWorld({ content, layout, state, benchJobs, now, selected, onSelect, onInspect,
   onAct, events, cameraX, cameraY }: HarborWorldProps) {
   const scale = layout.artWidth / 1536;
   const px = (x: number) => x * scale;
@@ -74,6 +76,8 @@ export function HarborWorld({ layout, state, benchJobs, now, selected, onSelect,
   const boatX = px(dock.x - 95 + boatTravel);
   const boatY = py(dock.y - 77 + boatTravel * 0.18) + Math.sin(now / 1100) * 2 * scale;
   const deliveredCargo = events.delivery?.cargo ?? 1;
+  const deliveryTexture = events.delivery?.recipeId === 'specialty' ? lantern : cargoCrate;
+  const collectTexture = events.collect?.recipeId === 'specialty' ? lantern : cargoCrate;
   const purchasePath = pathPosition([
     { x: 340, y: 494 }, { x: 490, y: 556 }, { x: 613, y: 493 }, { x: 667, y: 488 },
   ], ease(clamp(purchaseAge / 3000)));
@@ -104,7 +108,6 @@ export function HarborWorld({ layout, state, benchJobs, now, selected, onSelect,
     onSelect('workshop');
     if (index === 1 && !state.upgrades.secondWorkbench) return onInspect(target);
     if (job && now >= job.completesAt) return onAct({ type: 'collectProduction', jobId: job.id }, target);
-    if (!job && state.materials >= content.recipe.materialCost) return onAct({ type: 'startProduction' }, target);
     onInspect(target);
   }
 
@@ -112,15 +115,17 @@ export function HarborWorld({ layout, state, benchJobs, now, selected, onSelect,
     if (target === 'bench1' || target === 'bench2') {
       const job = benchJobs[target === 'bench1' ? 0 : 1];
       if (target === 'bench2' && !state.upgrades.secondWorkbench) return 'Build a second bench';
-      if (job) return now >= job.completesAt ? 'Collect cargo' : `${Math.ceil((job.completesAt - now) / 1000)}s · packing`;
-      return state.materials >= content.recipe.materialCost ? 'Pack cargo · 2 materials' : 'Packing bench';
+      if (job) return now >= job.completesAt ? `Collect ${job.recipeId === 'specialty' ? content.specialGoodsName.toLowerCase() : content.goodsName.toLowerCase()}`
+        : `${Math.ceil((job.completesAt - now) / 1000)}s · ${job.recipeId === 'specialty' ? content.specialGoodsName.toLowerCase() : 'packing'}`;
+      return 'Choose a recipe';
     }
     if (target === 'tools' && state.upgrades.tools) return 'Better tools installed';
     if (target === 'errand' && state.nextErrandAt > now) return `Courier returns in ${Math.ceil((state.nextErrandAt - now) / 1000)}s`;
+    if (target === 'specialContract') return content.specialContract.name;
     return targetNames[target];
   }
 
-  const hudHeight = layout.width < 700 ? (layout.height < 500 ? 82 : 112) : 82;
+  const hudHeight = layout.width < 800 ? (layout.height < 500 ? 82 : 112) : 82;
   const labelTop = hudHeight + 8;
   const labelBottom = layout.tabsY - 44;
   const worldLabels = targets.filter(target => {
@@ -193,7 +198,7 @@ export function HarborWorld({ layout, state, benchJobs, now, selected, onSelect,
     <Sprite texture={deliveryBoat} x={boatX} y={boatY} width={228 * scale} height={114 * scale}
       rotation={Math.sin(now / 1900) * 0.7} alpha={boatAlpha} />
     {delivering && deliveryAge >= 1250 && Array.from({ length: Math.min(3, deliveredCargo) }, (_, index) =>
-      <Sprite key={`loaded-cargo-${index}`} texture={cargoCrate} x={boatX + (137 + index * 15) * scale}
+      <Sprite key={`loaded-cargo-${index}`} texture={deliveryTexture} x={boatX + (137 + index * 15) * scale}
         y={boatY + (26 - index * 5) * scale} width={35 * scale} height={35 * scale} alpha={boatAlpha} />)}
 
     <CrewMember x={px(287)} y={py(459)} scale={scale} now={now} phase={2} />
@@ -243,7 +248,7 @@ export function HarborWorld({ layout, state, benchJobs, now, selected, onSelect,
             width={benchWidth} height={benchHeight} />
           {active && <Sprite texture={workLight} x={px(point.x - 65)} y={py(point.y - 126)}
             width={140 * scale} height={130 * scale} alpha={0.33 + Math.sin(now / 155 + index) * 0.13} />}
-          {job && <Sprite texture={progress > 0.66 || ready ? cargoCrate : materialCrate}
+          {job && <Sprite texture={progress > 0.66 || ready ? (job.recipeId === 'specialty' ? lantern : cargoCrate) : materialCrate}
             x={px(point.x + 2) - packedSize / 2} y={py(point.y - 65) - packedSize + (ready ? Math.sin(now / 420 + index) * 2 * scale : 0)}
             width={packedSize} height={packedSize} />}
           {active && (now + index * 155) % (state.upgrades.tools ? 630 : 970) < 155 &&
@@ -267,9 +272,21 @@ export function HarborWorld({ layout, state, benchJobs, now, selected, onSelect,
       width={crateSize} height={crateSize} />)}
     {state.goods === 0 && <Sprite texture={benchSite} x={px(1288)} y={py(501)} width={111 * scale} height={51 * scale} alpha={0.5} />}
 
+    <Sprite texture={courierPost} x={px(WORLD_TARGETS.specialContract.x - 25)}
+      y={py(WORLD_TARGETS.specialContract.y - 108)} width={50 * scale} height={110 * scale} />
+    <Sprite texture={workLight} x={px(WORLD_TARGETS.specialContract.x - 58)}
+      y={py(WORLD_TARGETS.specialContract.y - 136)} width={116 * scale} height={116 * scale} alpha={0.45 + pulse * 0.15} />
+    <Sprite texture={lantern} x={px(WORLD_TARGETS.specialContract.x - 26)}
+      y={py(WORLD_TARGETS.specialContract.y - 114)} width={52 * scale} height={67 * scale} />
+    <CrewMember x={px(WORLD_TARGETS.specialContract.x - 51)} y={py(WORLD_TARGETS.specialContract.y + 3)}
+      scale={scale * 0.9} now={now} phase={5} pose="idle" />
+    {Array.from({ length: Math.min(4, state.specialGoods) }, (_, index) => <Sprite key={`lantern-${index}`}
+      texture={lantern} x={px(1382 + index * 19)} y={py(442 - index * 9)}
+      width={39 * scale} height={51 * scale} />)}
+
     {buying && <CrewMember x={px(purchasePath.x)} y={py(purchasePath.y)}
       scale={scale} now={now} pose="walk" carrying="materials" />}
-    {collecting && <Sprite texture={cargoCrate}
+    {collecting && <Sprite texture={collectTexture}
       x={px(collectOrigin.x + (1270 - collectOrigin.x) * collectProgress) - crateSize / 2}
       y={py(collectOrigin.y - 90 + (510 - collectOrigin.y) * collectProgress - Math.sin(collectProgress * Math.PI) * 110)}
       width={crateSize * (1 - collectProgress * 0.2)} height={crateSize * (1 - collectProgress * 0.2)}
@@ -277,7 +294,7 @@ export function HarborWorld({ layout, state, benchJobs, now, selected, onSelect,
 
     {delivering && deliveryAge < 1900 && Array.from({ length: Math.min(3, deliveredCargo) }, (_, index) => {
       const progress = ease(clamp((deliveryAge - index * 180) / 1300));
-      return <Sprite key={`loading-${index}`} texture={cargoCrate}
+      return <Sprite key={`loading-${index}`} texture={deliveryTexture}
         x={px(1304 + (1258 - 1304) * progress + index * 11)}
         y={py(500 + (610 - 500) * progress - Math.sin(progress * Math.PI) * 35)}
         width={crateSize * (1 - progress * 0.38)} height={crateSize * (1 - progress * 0.38)}
@@ -322,7 +339,7 @@ export function HarborWorld({ layout, state, benchJobs, now, selected, onSelect,
         color="#f4d58e" alpha={1 - clamp((deliveryAge - 1700) / 1000)} />}
     {age('errand') < 1700 && screenX(WORLD_TARGETS.errand.x) > 24 && screenX(WORLD_TARGETS.errand.x) < layout.width - 24 &&
       <Text x={px(WORLD_TARGETS.errand.x) - 44} y={py(WORLD_TARGETS.errand.y - 115) - clamp(age('errand') / 1700) * 35}
-        width={88} height={25} text="+10" align="center" fontSize={22} fontWeight={700} color="#f4d58e"
+        width={88} height={25} text={`+${content.errand.moneyReward}`} align="center" fontSize={22} fontWeight={700} color="#f4d58e"
         alpha={1 - clamp((age('errand') - 700) / 1000)} />}
   </>;
 }

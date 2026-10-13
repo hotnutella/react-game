@@ -10,11 +10,11 @@ const srcCli = path.join(__dirname, '../src/cli/index.ts');
 try {
   // Try to use built version first
   if (require('fs').existsSync(distCli)) {
-    require(distCli);
+    require(distCli).main();
   } else {
     // Fallback to TypeScript source (for development)
     require('ts-node/register');
-    require(srcCli);
+    require(srcCli).main();
   }
 } catch (error) {
   console.error('❌ ReactGame CLI Error:', error.message);

@@ -1,17 +1,22 @@
 import { render, type RenderRoot } from 'react-game';
 import { NightPort } from './NightPort';
+import { NIGHT_PORT_CONFIG, WORKSHOP_CONFIG } from './game';
 import { getViewportSize } from './layout';
+
+const content = new URLSearchParams(window.location.search).get('variant') === 'workshop'
+  ? WORKSHOP_CONFIG : NIGHT_PORT_CONFIG;
+document.title = content.title;
 
 const canvas = document.createElement('canvas');
 let viewport = getViewportSize();
 canvas.width = viewport.width;
 canvas.height = viewport.height;
-canvas.setAttribute('aria-label', 'Night Port: drag the harbor to explore; tap supplies, benches, the courier, or boats to interact.');
+canvas.setAttribute('aria-label', `${content.title}: drag the harbor to explore; tap supplies, benches, the courier, or boats to interact.`);
 document.body.appendChild(canvas);
 
 let root: RenderRoot | undefined;
 function screen() {
-  return <NightPort width={viewport.width} height={viewport.height} />;
+  return <NightPort content={content} width={viewport.width} height={viewport.height} />;
 }
 function resize() {
   const next = getViewportSize();

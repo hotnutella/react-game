@@ -1,19 +1,24 @@
 import { NIGHT_PORT_CONFIG } from './config';
+import type { GameContent } from './config';
+
+export type RecipeId = 'cargo' | 'specialty';
 
 export interface ProductionJob {
   readonly id: string;
+  readonly recipeId: RecipeId;
   readonly startedAt: number;
   readonly completesAt: number;
   readonly goodsProduced: number;
 }
 
-export type UpgradeId = keyof typeof NIGHT_PORT_CONFIG.upgrades;
+export type UpgradeId = keyof GameContent['upgrades'];
 
 export interface GameState {
   readonly money: number;
   readonly reputation: number;
   readonly materials: number;
   readonly goods: number;
+  readonly specialGoods: number;
   readonly jobs: readonly ProductionJob[];
   readonly nextJobId: number;
   readonly upgrades: Readonly<Record<UpgradeId, boolean>>;
@@ -22,10 +27,11 @@ export interface GameState {
 
 export type GameAction =
   | { readonly type: 'buyMaterials'; readonly quantity: number }
-  | { readonly type: 'startProduction' }
+  | { readonly type: 'startProduction'; readonly recipeId?: RecipeId }
   | { readonly type: 'collectProduction'; readonly jobId: string }
   | { readonly type: 'fulfillSmallContract' }
   | { readonly type: 'fulfillLargeContract' }
+  | { readonly type: 'fulfillSpecialContract' }
   | { readonly type: 'buyUpgrade'; readonly upgrade: UpgradeId }
   | { readonly type: 'runErrand' };
 
@@ -47,9 +53,9 @@ const isCount = (value: unknown): value is number => Number.isSafeInteger(value)
 const isPositiveCount = (value: unknown): value is number => isCount(value) && value > 0;
 const unavailable = (reason: string): ActionAvailability => ({ allowed: false, reason });
 
-export function createInitialState(): GameState {
+export function createInitialState(content: GameContent = NIGHT_PORT_CONFIG): GameState {
   return {
-    ...NIGHT_PORT_CONFIG.initialResources,
+    ...content.initialResources,
     jobs: [],
     nextJobId: 1,
     upgrades: { tools: false, secondWorkbench: false },
@@ -57,18 +63,24 @@ export function createInitialState(): GameState {
   };
 }
 
-export function getProductionDuration(state: GameState): number {
-  return state.upgrades.tools ? NIGHT_PORT_CONFIG.upgrades.tools.durationMs : NIGHT_PORT_CONFIG.recipe.durationMs;
+export function getProductionDuration(
+  state: GameState, recipeId: RecipeId = 'cargo', content: GameContent = NIGHT_PORT_CONFIG,
+): number {
+  if (recipeId === 'specialty') {
+    return state.upgrades.tools ? content.specialRecipe.toolsDurationMs : content.specialRecipe.durationMs;
+  }
+  return state.upgrades.tools ? content.upgrades.tools.durationMs : content.recipe.durationMs;
 }
 
-export function getWorkbenchCount(state: GameState): number {
+export function getWorkbenchCount(state: GameState, _content: GameContent = NIGHT_PORT_CONFIG): number {
   return state.upgrades.secondWorkbench ? 2 : 1;
 }
 
 /** Shared by storage and actions: untrusted progress must obey the same invariants. */
-export function isValidState(state: unknown): state is GameState {
+export function isValidState(state: unknown, content: GameContent = NIGHT_PORT_CONFIG): state is GameState {
   if (!isRecord(state) || !isCount(state.money) || !isCount(state.reputation)
-    || !isCount(state.materials) || !isCount(state.goods) || !isPositiveCount(state.nextJobId)
+    || !isCount(state.materials) || !isCount(state.goods) || !isCount(state.specialGoods)
+    || !isPositiveCount(state.nextJobId)
     || !isCount(state.nextErrandAt) || !isRecord(state.upgrades)
     || typeof state.upgrades.tools !== 'boolean' || typeof state.upgrades.secondWorkbench !== 'boolean'
     || !Array.isArray(state.jobs) || state.jobs.length > (state.upgrades.secondWorkbench ? 2 : 1)) {
@@ -79,14 +91,18 @@ export function isValidState(state: unknown): state is GameState {
   for (const job of state.jobs) {
     if (!isRecord(job) || typeof job.id !== 'string' || !/^production-[1-9]\d*$/.test(job.id)
       || !isCount(job.startedAt) || !isCount(job.completesAt)
-      || job.goodsProduced !== NIGHT_PORT_CONFIG.recipe.goodsProduced || jobIds.has(job.id)) {
+      || (job.recipeId !== 'cargo' && job.recipeId !== 'specialty') || jobIds.has(job.id)) {
       return false;
     }
+    const recipe = job.recipeId === 'specialty' ? content.specialRecipe : content.recipe;
+    const toolsDuration = job.recipeId === 'specialty'
+      ? content.specialRecipe.toolsDurationMs : content.upgrades.tools.durationMs;
     const jobNumber = Number(job.id.slice('production-'.length));
     const duration = job.completesAt - job.startedAt;
     if (!isPositiveCount(jobNumber) || job.id !== `production-${jobNumber}` || jobNumber >= state.nextJobId
-      || (duration !== NIGHT_PORT_CONFIG.recipe.durationMs
-        && !(state.upgrades.tools && duration === NIGHT_PORT_CONFIG.upgrades.tools.durationMs))) {
+      || job.goodsProduced !== recipe.goodsProduced
+      || (job.recipeId === 'specialty' && state.reputation < content.specialRecipe.repRequired)
+      || (duration !== recipe.durationMs && !(state.upgrades.tools && duration === toolsDuration))) {
       return false;
     }
     jobIds.add(job.id);
@@ -95,15 +111,17 @@ export function isValidState(state: unknown): state is GameState {
 }
 
 /** This preflight is also called at the action boundary; UI state is never authorization. */
-export function getActionAvailability(state: GameState, action: GameAction, now: number): ActionAvailability {
-  if (!isValidState(state)) return unavailable('Game resources are invalid.');
+export function getActionAvailability(
+  state: GameState, action: GameAction, now: number, content: GameContent = NIGHT_PORT_CONFIG,
+): ActionAvailability {
+  if (!isValidState(state, content)) return unavailable('Game resources are invalid.');
   if (!isCount(now)) return unavailable('The current time is invalid.');
   if (!action) return unavailable('Unknown action.');
 
   switch (action.type) {
     case 'buyMaterials': {
       if (!isPositiveCount(action.quantity)) return unavailable('Choose a positive whole number of materials.');
-      const cost = action.quantity * NIGHT_PORT_CONFIG.material.unitPrice;
+      const cost = action.quantity * content.material.unitPrice;
       if (!isCount(cost) || !isCount(state.materials + action.quantity)) {
         return unavailable('That purchase exceeds the resource limit.');
       }
@@ -111,14 +129,19 @@ export function getActionAvailability(state: GameState, action: GameAction, now:
       return { allowed: true };
     }
     case 'startProduction': {
-      if (state.jobs.length >= getWorkbenchCount(state)) {
-        return unavailable('All workbenches are occupied. Collect cargo to free one.');
+      const recipeId = action.recipeId === undefined ? 'cargo' : action.recipeId;
+      if (recipeId !== 'cargo' && recipeId !== 'specialty') return unavailable('Unknown recipe.');
+      if (state.jobs.length >= getWorkbenchCount(state, content)) {
+        return unavailable('All workbenches are occupied. Collect finished goods to free one.');
       }
-      const recipe = NIGHT_PORT_CONFIG.recipe;
+      const recipe = recipeId === 'specialty' ? content.specialRecipe : content.recipe;
+      if (recipeId === 'specialty' && state.reputation < content.specialRecipe.repRequired) {
+        return unavailable(`Need ${content.specialRecipe.repRequired} reputation to unlock this recipe.`);
+      }
       if (state.materials < recipe.materialCost) {
-        return unavailable(`Need ${recipe.materialCost} materials to start production.`);
+        return unavailable(`Need ${recipe.materialCost} ${content.material.name.toLowerCase()} to start production.`);
       }
-      if (!isCount(now + getProductionDuration(state)) || !isPositiveCount(state.nextJobId + 1)) {
+      if (!isCount(now + getProductionDuration(state, recipeId, content)) || !isPositiveCount(state.nextJobId + 1)) {
         return unavailable('A new job would exceed the production limit.');
       }
       return { allowed: true };
@@ -127,19 +150,28 @@ export function getActionAvailability(state: GameState, action: GameAction, now:
       const job = state.jobs.find((candidate) => candidate.id === action.jobId);
       if (!job) return unavailable('That production job is no longer available.');
       if (now < job.completesAt) {
-        return unavailable(`Cargo is ready in ${Math.ceil((job.completesAt - now) / 1000)}s.`);
+        return unavailable(`Production is ready in ${Math.ceil((job.completesAt - now) / 1000)}s.`);
       }
-      if (!isCount(state.goods + job.goodsProduced)) return unavailable('The cargo storage limit has been reached.');
+      const inventory = job.recipeId === 'specialty' ? state.specialGoods : state.goods;
+      if (!isCount(inventory + job.goodsProduced)) return unavailable('The goods storage limit has been reached.');
       return { allowed: true };
     }
     case 'fulfillSmallContract':
-    case 'fulfillLargeContract': {
+    case 'fulfillLargeContract':
+    case 'fulfillSpecialContract': {
       const contract = action.type === 'fulfillSmallContract'
-        ? NIGHT_PORT_CONFIG.smallContract : NIGHT_PORT_CONFIG.largeContract;
-      if ('repRequired' in contract && state.reputation < contract.repRequired) {
-        return unavailable(`Need ${contract.repRequired} reputation to unlock this contract.`);
+        ? content.smallContract : action.type === 'fulfillLargeContract' ? content.largeContract : content.specialContract;
+      const repRequired = action.type === 'fulfillSmallContract' ? 0
+        : action.type === 'fulfillLargeContract' ? content.largeContract.repRequired : content.specialContract.repRequired;
+      if (state.reputation < repRequired) {
+        return unavailable(`Need ${repRequired} reputation to unlock this contract.`);
       }
-      if (state.goods < contract.goodsCost) return unavailable(`Need ${contract.goodsCost} cargo to fulfill this contract.`);
+      const special = action.type === 'fulfillSpecialContract';
+      const inventory = special ? state.specialGoods : state.goods;
+      const goodsName = special ? content.specialGoodsName : content.goodsName;
+      if (inventory < contract.goodsCost) {
+        return unavailable(`Need ${contract.goodsCost} ${goodsName.toLowerCase()} to fulfill this contract.`);
+      }
       if (!isCount(state.money + contract.moneyReward)
         || !isCount(state.reputation + contract.reputationReward)) {
         return unavailable('This reward would exceed the resource limit.');
@@ -148,7 +180,7 @@ export function getActionAvailability(state: GameState, action: GameAction, now:
     }
     case 'buyUpgrade': {
       if (action.upgrade !== 'tools' && action.upgrade !== 'secondWorkbench') return unavailable('Unknown upgrade.');
-      const upgrade = NIGHT_PORT_CONFIG.upgrades[action.upgrade];
+      const upgrade = content.upgrades[action.upgrade];
       if (state.upgrades[action.upgrade]) return unavailable(`${upgrade.name} already purchased.`);
       if (state.reputation < upgrade.repRequired) {
         return unavailable(`Need ${upgrade.repRequired} reputation to unlock ${upgrade.name.toLowerCase()}.`);
@@ -160,8 +192,8 @@ export function getActionAvailability(state: GameState, action: GameAction, now:
       if (now < state.nextErrandAt) {
         return unavailable(`Another errand is available in ${Math.ceil((state.nextErrandAt - now) / 1000)}s.`);
       }
-      if (!isCount(state.money + NIGHT_PORT_CONFIG.errand.moneyReward)
-        || !isCount(now + NIGHT_PORT_CONFIG.errand.cooldownMs)) {
+      if (!isCount(state.money + content.errand.moneyReward)
+        || !isCount(now + content.errand.cooldownMs)) {
         return unavailable('This errand would exceed the resource or time limit.');
       }
       return { allowed: true };
@@ -172,21 +204,24 @@ export function getActionAvailability(state: GameState, action: GameAction, now:
 }
 
 /** Pure, atomic transitions shared by the player interface and automated scenarios. */
-export function applyAction(state: GameState, action: GameAction, now: number): ActionResult {
-  const availability = getActionAvailability(state, action, now);
+export function applyAction(
+  state: GameState, action: GameAction, now: number, content: GameContent = NIGHT_PORT_CONFIG,
+): ActionResult {
+  const availability = getActionAvailability(state, action, now, content);
   if (!availability.allowed) return { state, ok: false, message: availability.reason! };
 
   switch (action.type) {
     case 'buyMaterials': {
-      const cost = action.quantity * NIGHT_PORT_CONFIG.material.unitPrice;
+      const cost = action.quantity * content.material.unitPrice;
       return {
         state: { ...state, money: state.money - cost, materials: state.materials + action.quantity },
         ok: true,
-        message: `Bought ${action.quantity} materials for ${cost} credits.`,
+        message: `Bought ${action.quantity} ${content.material.name.toLowerCase()} for ${cost} credits.`,
       };
     }
     case 'startProduction': {
-      const recipe = NIGHT_PORT_CONFIG.recipe;
+      const recipeId = action.recipeId ?? 'cargo';
+      const recipe = recipeId === 'specialty' ? content.specialRecipe : content.recipe;
       return {
         state: {
           ...state,
@@ -194,34 +229,39 @@ export function applyAction(state: GameState, action: GameAction, now: number): 
           nextJobId: state.nextJobId + 1,
           jobs: [...state.jobs, {
             id: `production-${state.nextJobId}`,
+            recipeId,
             startedAt: now,
-            completesAt: now + getProductionDuration(state),
+            completesAt: now + getProductionDuration(state, recipeId, content),
             goodsProduced: recipe.goodsProduced,
           }],
         },
         ok: true,
-        message: `${recipe.name} started. Used ${recipe.materialCost} materials.`,
+        message: `${recipe.name} started. Used ${recipe.materialCost} ${content.material.name.toLowerCase()}.`,
       };
     }
     case 'collectProduction': {
       const job = state.jobs.find((candidate) => candidate.id === action.jobId)!;
+      const special = job.recipeId === 'specialty';
+      const inventoryKey = special ? 'specialGoods' : 'goods';
       return {
         state: {
-          ...state, goods: state.goods + job.goodsProduced,
+          ...state, [inventoryKey]: state[inventoryKey] + job.goodsProduced,
           jobs: state.jobs.filter((candidate) => candidate.id !== action.jobId),
         },
         ok: true,
-        message: `Collected ${job.goodsProduced} cargo. A workbench is free.`,
+        message: `Collected ${job.goodsProduced} ${(special ? content.specialGoodsName : content.goodsName).toLowerCase()}. A workbench is free.`,
       };
     }
     case 'fulfillSmallContract':
-    case 'fulfillLargeContract': {
+    case 'fulfillLargeContract':
+    case 'fulfillSpecialContract': {
       const contract = action.type === 'fulfillSmallContract'
-        ? NIGHT_PORT_CONFIG.smallContract : NIGHT_PORT_CONFIG.largeContract;
+        ? content.smallContract : action.type === 'fulfillLargeContract' ? content.largeContract : content.specialContract;
+      const inventoryKey = action.type === 'fulfillSpecialContract' ? 'specialGoods' : 'goods';
       return {
         state: {
           ...state,
-          goods: state.goods - contract.goodsCost,
+          [inventoryKey]: state[inventoryKey] - contract.goodsCost,
           money: state.money + contract.moneyReward,
           reputation: state.reputation + contract.reputationReward,
         },
@@ -230,7 +270,7 @@ export function applyAction(state: GameState, action: GameAction, now: number): 
       };
     }
     case 'buyUpgrade': {
-      const upgrade = NIGHT_PORT_CONFIG.upgrades[action.upgrade];
+      const upgrade = content.upgrades[action.upgrade];
       return {
         state: {
           ...state, money: state.money - upgrade.cost,
@@ -241,7 +281,7 @@ export function applyAction(state: GameState, action: GameAction, now: number): 
       };
     }
     case 'runErrand': {
-      const errand = NIGHT_PORT_CONFIG.errand;
+      const errand = content.errand;
       return {
         state: { ...state, money: state.money + errand.moneyReward, nextErrandAt: now + errand.cooldownMs },
         ok: true,

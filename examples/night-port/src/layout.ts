@@ -1,13 +1,14 @@
 import type { CameraBounds } from 'react-game';
 
 export type HarborLocation = 'supplier' | 'workshop' | 'delivery';
-export type WorldTarget = 'supplies' | 'bench1' | 'bench2' | 'tools' | 'errand' | 'smallContract' | 'largeContract';
+export type WorldTarget = 'supplies' | 'bench1' | 'bench2' | 'tools' | 'errand' | 'smallContract' | 'largeContract' | 'specialContract';
 export interface WorldEvent {
   kind: 'purchase' | 'start' | 'collect' | 'delivery' | 'errand' | 'tools' | 'bench';
   startedAt: number;
   amount: number;
   cargo?: number;
   jobId?: string;
+  recipeId?: 'cargo' | 'specialty';
   target?: 'bench1' | 'bench2';
 }
 export type WorldEvents = Partial<Record<WorldEvent['kind'], WorldEvent>>;
@@ -20,6 +21,7 @@ export const WORLD_TARGETS: Record<WorldTarget, { x: number; y: number; location
   errand: { x: 480, y: 610, location: 'supplier' },
   smallContract: { x: 1210, y: 650, location: 'delivery' },
   largeContract: { x: 1350, y: 535, location: 'delivery' },
+  specialContract: { x: 1428, y: 404, location: 'delivery' },
 };
 
 export const LOCATIONS: Record<HarborLocation, { name: string; number: string; x: number; y: number }> = {
@@ -54,7 +56,7 @@ export function getCameraBounds(layout: ScreenLayout): CameraBounds {
 
 export function getCameraTarget(layout: ScreenLayout, location: HarborLocation) {
   const bounds = getCameraBounds(layout);
-  const hudHeight = layout.width < 700 ? (layout.height < 500 ? 82 : 112) : 82;
+  const hudHeight = layout.width < 800 ? (layout.height < 500 ? 82 : 112) : 82;
   const centerY = (hudHeight + layout.tabsY) / 2;
   return {
     x: Math.max(bounds.minX, Math.min(bounds.maxX, LOCATIONS[location].x * layout.artWidth - layout.width / 2)),

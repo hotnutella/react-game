@@ -8,6 +8,7 @@ const { execFileSync } = require('node:child_process');
 const compiled = fs.mkdtempSync(path.join(os.tmpdir(), 'night-port-persistence-'));
 let persistence;
 let rules;
+let content;
 try {
   execFileSync(process.execPath, [
     require.resolve('typescript/bin/tsc'),
@@ -21,6 +22,7 @@ try {
   ], { cwd: path.resolve(__dirname, '..'), stdio: 'pipe' });
   persistence = require(path.join(compiled, 'persistence.js'));
   rules = require(path.join(compiled, 'rules.js'));
+  content = require(path.join(compiled, 'config.js'));
 } finally {
   fs.rmSync(compiled, { recursive: true, force: true });
 }
@@ -83,7 +85,7 @@ test('first load is read-only and the first successful action creates a versione
   assert.equal(storage.raw, null);
   assert.equal(storage.writes, 0);
   dispatch(session, { type: 'buyMaterials', quantity: 2 });
-  assert.deepEqual(JSON.parse(storage.raw), { version: 1, state: session.state });
+  assert.deepEqual(JSON.parse(storage.raw), { version: SAVE_VERSION, state: session.state });
   assert.equal(storage.writes, 1);
 });
 
@@ -142,7 +144,7 @@ test('the complete state restores both jobs, upgrades, serial number, and recove
     nextJobId: 3,
     nextErrandAt: now + 20_000,
     jobs: [1, 2].map(id => ({
-      id: `production-${id}`, startedAt: now, completesAt: now + 12_000, goodsProduced: 1,
+      id: `production-${id}`, recipeId: 'cargo', startedAt: now, completesAt: now + 12_000, goodsProduced: 1,
     })),
   };
   const storage = new MemoryStorage(envelope(state));
@@ -179,7 +181,7 @@ test('malformed data and invalid schemas are preserved verbatim and block gamepl
 });
 
 test('unknown versions never silently replace existing progress', () => {
-  for (const version of [0, 2, '1', null]) {
+  for (const version of [0, 3, '1', null]) {
     const raw = JSON.stringify({ version, state: createInitialState() });
     const storage = new MemoryStorage(raw);
     const session = new GameSession(() => storage);
@@ -349,4 +351,170 @@ test('a failed reload preserves the currently displayed state and can retry with
   storage.raw = raw;
   assert.equal(session.load().ok, true);
   assert.deepEqual(session.state, before);
+});
+
+test('version-1 migration is read-only and preserves both original job deadlines and rewards', () => {
+  const legacy = {
+    money: 47, reputation: 8, materials: 7, goods: 4, nextJobId: 8,
+    upgrades: { tools: true, secondWorkbench: true }, nextErrandAt: now + 9_000,
+    jobs: [
+      { id: 'production-6', startedAt: now, completesAt: now + 20_000, goodsProduced: 1 },
+      { id: 'production-7', startedAt: now, completesAt: now + 12_000, goodsProduced: 1 },
+    ],
+  };
+  const raw = JSON.stringify({ version: 1, state: legacy });
+  const storage = new MemoryStorage(raw);
+  const session = load(storage);
+  assert.equal(storage.raw, raw);
+  assert.equal(storage.writes, 0);
+  assert.deepEqual(session.state, {
+    ...legacy, specialGoods: 0, jobs: legacy.jobs.map(job => ({ ...job, recipeId: 'cargo' })),
+  });
+  assert.deepEqual(load(storage).state, session.state);
+  assert.equal(storage.writes, 0, 'Repeated migration never writes until an action succeeds.');
+  assert.equal(session.dispatch({ type: 'collectProduction', jobId: 'production-6' }, now + 12_000).ok, false);
+  dispatch(session, { type: 'collectProduction', jobId: 'production-7' }, now + 12_000);
+  assert.equal(JSON.parse(storage.raw).version, 2);
+  assert.equal(session.state.goods, 5);
+  assert.equal(session.state.specialGoods, 0);
+  assert.deepEqual(session.state.jobs[0], { ...legacy.jobs[0], recipeId: 'cargo' });
+  const restored = load(storage);
+  assert.equal(restored.dispatch({ type: 'collectProduction', jobId: 'production-7' }, now + 20_000).ok, false);
+  dispatch(restored, { type: 'collectProduction', jobId: 'production-6' }, now + 20_000);
+  assert.equal(restored.state.goods, 6);
+  assert.equal(restored.state.money, 47);
+  assert.equal(restored.state.nextJobId, 8);
+  assert.equal(restored.state.nextErrandAt, legacy.nextErrandAt);
+  assert.equal(restored.state.materials, 7);
+});
+
+test('migration does not repair invalid legacy data or fill missing fields in version 2', () => {
+  const legacy = {
+    money: 80, reputation: 0, materials: 0, goods: 0, nextJobId: 2,
+    upgrades: { tools: false, secondWorkbench: false }, nextErrandAt: 0,
+    jobs: [{ id: 'production-1', startedAt: now, completesAt: now + 20_000, goodsProduced: 1 }],
+  };
+  const initialLegacy = { ...legacy, jobs: [], nextJobId: 1, money: 100 };
+  for (const state of [legacy, initialLegacy]) {
+    const raw = JSON.stringify({ version: 1, state });
+    const storage = new MemoryStorage(raw);
+    const session = load(storage);
+    assert.equal(session.state.specialGoods, 0);
+    assert.equal(storage.raw, raw);
+    assert.equal(storage.writes, 0);
+  }
+  const saves = [
+    { version: 1, state: { ...legacy, money: -1 } },
+    { version: 1, state: { ...legacy, specialGoods: -1 } },
+    { version: 1, state: { ...legacy, jobs: [{ ...legacy.jobs[0], goodsProduced: 2 }] } },
+    { version: 1, state: { ...legacy, jobs: [{ ...legacy.jobs[0], completesAt: now + 12_000 }] } },
+    { version: 1, state: { ...legacy, jobs: [{ ...legacy.jobs[0], recipeId: 'specialty' }] } },
+    { version: 2, state: legacy },
+    { version: 2, state: { ...legacy, specialGoods: 0 } },
+  ];
+  for (const saved of saves) {
+    const raw = JSON.stringify(saved);
+    const storage = new MemoryStorage(raw);
+    const session = new GameSession(() => storage);
+    assert.equal(session.load().error.code, 'invalid-save');
+    assert.equal(session.dispatch({ type: 'runErrand' }, now).ok, false);
+    assert.equal(storage.raw, raw);
+    assert.equal(storage.writes, 0);
+  }
+});
+
+test('version-2 reload keeps specialty collection and contract payments separate and idempotent', () => {
+  const storage = new MemoryStorage(envelope({
+    ...createInitialState(), reputation: 1, materials: 5,
+    upgrades: { tools: false, secondWorkbench: true },
+  }));
+  const session = load(storage);
+  dispatch(session, { type: 'startProduction' });
+  dispatch(session, { type: 'startProduction', recipeId: 'specialty' });
+  const [cargo, lantern] = session.state.jobs;
+  const restored = load(storage);
+  assert.deepEqual(restored.state.jobs, [cargo, lantern]);
+  assert.equal(restored.dispatch({ type: 'collectProduction', jobId: lantern.id }, now + 9_999).ok, false);
+  dispatch(restored, { type: 'collectProduction', jobId: lantern.id }, now + 10_000);
+  assert.equal(restored.state.goods, 0);
+  assert.equal(restored.state.specialGoods, 1);
+  assert.deepEqual(restored.state.jobs, [cargo]);
+  const collected = load(storage);
+  assert.equal(collected.dispatch({ type: 'collectProduction', jobId: lantern.id }, now + 10_000).ok, false);
+  dispatch(collected, { type: 'fulfillSpecialContract' }, now + 10_000);
+  const paid = load(storage);
+  assert.equal(paid.state.money, 160);
+  assert.equal(paid.state.reputation, 3);
+  assert.equal(paid.state.specialGoods, 0);
+  const writes = storage.writes;
+  assert.equal(paid.dispatch({ type: 'fulfillSpecialContract' }, now + 10_000).ok, false);
+  assert.equal(storage.writes, writes);
+  dispatch(paid, { type: 'collectProduction', jobId: cargo.id }, now + 20_000);
+  assert.equal(paid.state.goods, 1);
+  assert.equal(paid.state.specialGoods, 0);
+});
+
+test('alternate content has isolated storage, state validation, and reset through the same session', () => {
+  const values = new Map();
+  const storage = {
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+  };
+  const harbor = new GameSession(() => storage);
+  const workshop = new GameSession(() => storage, content.WORKSHOP_CONFIG);
+  assert.equal(harbor.load().ok, true);
+  assert.equal(workshop.load().ok, true);
+  assert.notEqual(harbor.saveKey, workshop.saveKey);
+  assert.equal(workshop.content, content.WORKSHOP_CONFIG);
+  assert.equal(workshop.state.money, 90);
+  dispatch(harbor, { type: 'buyMaterials', quantity: 2 });
+  dispatch(harbor, { type: 'startProduction' });
+  dispatch(workshop, { type: 'buyMaterials', quantity: 3 });
+  dispatch(workshop, { type: 'startProduction' });
+  assert.equal(workshop.state.money, 72);
+  assert.equal(workshop.state.jobs[0].goodsProduced, 2);
+  assert.equal(workshop.state.jobs[0].completesAt, now + 16_000);
+  const harborRaw = values.get(harbor.saveKey);
+  const restoredWorkshop = new GameSession(() => storage, content.WORKSHOP_CONFIG);
+  assert.equal(restoredWorkshop.load().ok, true);
+  dispatch(restoredWorkshop, { type: 'collectProduction', jobId: 'production-1' }, now + 16_000);
+  dispatch(restoredWorkshop, { type: 'fulfillSmallContract' }, now + 16_000);
+  assert.equal(restoredWorkshop.state.money, 102);
+  assert.equal(restoredWorkshop.reset().ok, true);
+  assert.deepEqual(restoredWorkshop.state, createInitialState(content.WORKSHOP_CONFIG));
+  assert.equal(values.get(harbor.saveKey), harborRaw);
+  assert.equal(new GameSession(() => storage).load().ok, true);
+  const workshopKey = restoredWorkshop.saveKey;
+  values.set(workshopKey, harborRaw);
+  const misplaced = new GameSession(() => storage, content.WORKSHOP_CONFIG);
+  assert.equal(misplaced.load().error.code, 'invalid-save', 'A cargo job must match the selected content.');
+  assert.equal(values.get(workshopKey), harborRaw);
+});
+
+test('read-only session diagnostics report storage failures and clear after successful recovery', () => {
+  const storage = new MemoryStorage();
+  const session = new GameSession(() => storage);
+  assert.deepEqual(session.status, { loaded: false });
+  session.load();
+  assert.deepEqual(session.status, { loaded: true });
+  storage.rejectWrite = true;
+  session.dispatch({ type: 'buyMaterials', quantity: 2 }, now);
+  assert.equal(session.status.loaded, true, 'A write failure permits a safe retry.');
+  assert.equal(session.status.error.code, 'unavailable');
+  const status = session.status;
+  status.loaded = false;
+  status.error.code = 'changed';
+  assert.equal(session.status.loaded, true);
+  assert.equal(session.status.error.code, 'unavailable');
+  storage.rejectWrite = false;
+  dispatch(session, { type: 'buyMaterials', quantity: 2 });
+  assert.deepEqual(session.status, { loaded: true });
+  storage.rejectRead = true;
+  session.dispatch({ type: 'buyMaterials', quantity: 1 }, now);
+  assert.equal(session.status.error.code, 'unavailable');
+  session.load();
+  assert.equal(session.status.loaded, false);
+  storage.rejectRead = false;
+  assert.equal(session.load().ok, true);
+  assert.deepEqual(session.status, { loaded: true });
 });

@@ -1,5 +1,6 @@
 const path = require('node:path');
 const HtmlWebpackPlugin = require('html-webpack-plugin');
+const { BuildIdentityPlugin } = require('./scripts/build-identity.cjs');
 
 module.exports = {
   context: __dirname,
@@ -18,7 +19,7 @@ module.exports = {
       { test: /\.(svg|png)$/, type: 'asset/resource' },
     ],
   },
-  plugins: [new HtmlWebpackPlugin({ template: './index.html' })],
+  plugins: [new BuildIdentityPlugin(), new HtmlWebpackPlugin({ template: './index.html' })],
   devServer: {
     host: '127.0.0.1',
     port: 3001,
