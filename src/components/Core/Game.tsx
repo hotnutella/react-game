@@ -1,15 +1,10 @@
-import React, { useEffect, useRef, useCallback, createContext } from "react";
-import { GameReconciler, setCurrentAdapter } from "../../reconciler";
-import { CanvasAdapter } from "../../adapters/CanvasAdapter";
-import type { RenderAdapter } from "../../adapters";
-import {
-  Layer,
-  DEFAULT_LAYERS,
-  type LayerType,
-  type LayerProps,
-} from "./Layer";
+import React, { useEffect, useLayoutEffect, useRef, useCallback, useContext, useMemo, createContext } from 'react';
+import { GameReconciler, setCurrentAdapter } from '../../reconciler';
+import { CanvasAdapter } from '../../adapters/CanvasAdapter';
+import type { RenderAdapter } from '../../adapters';
+import { Layer, DEFAULT_LAYERS, type LayerType, type LayerProps } from './Layer';
+import { CameraProvider, useCamera, useCameraController } from '../../camera';
 
-// Types
 export interface GameProps {
   width: number;
   height: number;
@@ -18,229 +13,147 @@ export interface GameProps {
 
 export type UpdateCallback = (deltaTime: number) => void;
 
-// Game loop context
 interface GameLoopContext {
   addUpdateCallback: (callback: UpdateCallback) => () => void;
   deltaTime: number;
 }
 
-const GameLoopContext = createContext<GameLoopContext | null>(null);
+export const GameLoopContext = createContext<GameLoopContext | null>(null);
 
-export interface GameComponentProps extends Omit<GameProps, "canvas"> {
+export interface GameComponentProps extends Omit<GameProps, 'canvas'> {
   children: React.ReactNode;
   adapter?: RenderAdapter;
   onMount?: (canvas: HTMLCanvasElement) => void;
-  debug?: boolean; // Controls debug layer visibility
-  layers?: Partial<Record<LayerType, Partial<LayerProps>>>; // Custom layer config
+  debug?: boolean;
+  layers?: Partial<Record<LayerType, Partial<LayerProps>>>;
+  worldWidth?: number;
+  worldHeight?: number;
+  cameraX?: number;
+  cameraY?: number;
 }
 
-export function Game({
-  width,
-  height,
-  children,
-  adapter,
-  onMount,
-  debug = false,
-  layers: customLayers,
-}: GameComponentProps) {
+function createLayers(children: React.ReactNode, debug = false,
+  custom?: GameComponentProps['layers']): React.ReactNode {
+  const all = React.Children.toArray(children);
+  const existing = all.filter(child => React.isValidElement(child) && child.type === Layer);
+  const content = all.filter(child => !(React.isValidElement(child) && child.type === Layer));
+  if (!content.length) return children;
+  const names: LayerType[] = ['background', 'gameplay', 'foreground', 'ui'];
+  if (debug) names.push('debug');
+  return [...existing, ...names.map(name => {
+    const defaults = DEFAULT_LAYERS[name];
+    const options = custom?.[name];
+    return <Layer key={name} name={name} zIndex={options?.zIndex ?? defaults.zIndex}
+      visible={name === 'debug' ? debug && (options?.visible ?? true) : options?.visible ?? defaults.visible}
+      alpha={options?.alpha ?? 1} cameraAffected={options?.cameraAffected ?? defaults.cameraAffected}>
+      {name === 'gameplay' ? content : null}
+    </Layer>;
+  })];
+}
+
+function CameraConfiguration({ width, height, worldWidth, worldHeight, cameraX, cameraY }: GameComponentProps) {
+  const camera = useCamera();
+  const initialized = useRef(false);
+  useLayoutEffect(() => {
+    if (worldWidth !== undefined || worldHeight !== undefined) {
+      camera.setBounds({ minX: 0, minY: 0,
+        maxX: Math.max(0, (worldWidth ?? width) - width),
+        maxY: Math.max(0, (worldHeight ?? height) - height) });
+    }
+    if (!initialized.current) {
+      initialized.current = true;
+      if (cameraX !== undefined || cameraY !== undefined) camera.setCamera(cameraX ?? camera.x, cameraY ?? camera.y);
+    }
+  }, [width, height, worldWidth, worldHeight, cameraX, cameraY, camera.setBounds, camera.setCamera]);
+  return null;
+}
+
+/** In render(), this component shares the root camera and loop; no second runtime is started. */
+export function Game(props: GameComponentProps) {
+  const runtime = useContext(GameLoopContext);
+  if (runtime) return <>
+    <CameraConfiguration {...props} />
+    {createLayers(props.children, props.debug, props.layers)}
+  </>;
+  return <CameraProvider initialX={props.cameraX} initialY={props.cameraY}>
+    <CanvasGame {...props} />
+  </CameraProvider>;
+}
+
+/** Compatibility path for a Game hosted by React DOM. The canvas tree receives explicit contexts. */
+function CanvasGame({ width, height, children, adapter, onMount, debug, layers,
+  worldWidth, worldHeight, cameraX, cameraY }: GameComponentProps) {
+  const camera = useCameraController();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<any>(null);
-  const adapterRef = useRef<RenderAdapter | null>(null);
-  const animationFrameRef = useRef<number | null>(null);
-  const lastTimeRef = useRef<number>(0);
-  const updateCallbacksRef = useRef<Set<UpdateCallback>>(new Set());
-  const deltaTimeRef = useRef<number>(0);
-
-  // Initialize adapter and reconciler
-  useEffect(() => {
-    if (!canvasRef.current) return;
-
-    const canvas = canvasRef.current;
-    const renderAdapter = adapter || new CanvasAdapter();
-
-    // Initialize the adapter
-    renderAdapter.initialize(canvas, width, height);
-    adapterRef.current = renderAdapter;
-    setCurrentAdapter(renderAdapter);
-
-    // Create a root game instance to serve as the container
-    const rootGameInstance = {
-      type: "game" as const,
-      props: { width, height },
-      children: [],
-      adapter: renderAdapter,
-    };
-
-    // Create container and start reconciler
-    const container = GameReconciler.createContainer(
-      rootGameInstance,
-      0,
-      null,
-      false,
-      null,
-      "",
-      console.error,
-      null
-    );
-    containerRef.current = container;
-
-    // Start render loop
-    const gameLoop = (currentTime: number) => {
-      const deltaTime = lastTimeRef.current
-        ? (currentTime - lastTimeRef.current) / 1000
-        : 0;
-      lastTimeRef.current = currentTime;
-      deltaTimeRef.current = deltaTime;
-
-      // Run update callbacks
-      updateCallbacksRef.current.forEach((callback) => {
-        callback(deltaTime);
-      });
-
-      // Render frame
-      if (renderAdapter && (renderAdapter as any).render) {
-        (renderAdapter as any).render();
-      }
-
-      animationFrameRef.current = requestAnimationFrame(gameLoop);
-    };
-
-    animationFrameRef.current = requestAnimationFrame(gameLoop);
-
-    // Call onMount callback
-    if (onMount) {
-      onMount(canvas);
-    }
-
-    return () => {
-      if (animationFrameRef.current) {
-        cancelAnimationFrame(animationFrameRef.current);
-      }
-      if (renderAdapter) {
-        renderAdapter.destroy();
-      }
-    };
-  }, [width, height, adapter, onMount]);
-
+  const callbacks = useRef(new Set<UpdateCallback>());
+  const deltaTime = useRef(0);
+  const mountCallback = useRef(onMount);
+  mountCallback.current = onMount;
   const addUpdateCallback = useCallback((callback: UpdateCallback) => {
-    updateCallbacksRef.current.add(callback);
-    return () => {
-      updateCallbacksRef.current.delete(callback);
-    };
+    callbacks.current.add(callback);
+    return () => { callbacks.current.delete(callback); };
   }, []);
+  const context = useMemo(() => ({ addUpdateCallback, get deltaTime() { return deltaTime.current; } }), [addUpdateCallback]);
 
-  // Create default layers with children
-  const createLayersWithChildren = useCallback(
-    (children: React.ReactNode) => {
-      // Check if children already contain Layer components
-      const childrenArray = React.Children.toArray(children);
-      const layerChildren = childrenArray.filter(
-        (child) => React.isValidElement(child) && child.type === Layer
-      );
-      const nonLayerChildren = childrenArray.filter(
-        (child) => !(React.isValidElement(child) && child.type === Layer)
-      );
-
-      // If all children are already in layers, return as-is
-      if (layerChildren.length === childrenArray.length) {
-        return children;
-      }
-
-      // If we have non-layer children, we need to create auto-layers
-      if (nonLayerChildren.length > 0) {
-        // Auto-create layers and put non-layer children in gameplay layer
-        const layers: LayerType[] = [
-          "background",
-          "gameplay",
-          "foreground",
-          "ui",
-        ];
-        if (debug) {
-          layers.push("debug");
-        }
-
-        const autoLayers = layers.map((layerType) => {
-          // Merge custom layer config with defaults
-          const defaultConfig = DEFAULT_LAYERS[layerType];
-          const customConfig = customLayers?.[layerType] || {};
-
-          const layerProps: LayerProps = {
-            name: layerType,
-            zIndex: customConfig.zIndex ?? defaultConfig.zIndex,
-            visible:
-              (layerType === "debug" ? debug : true) &&
-              (customConfig.visible ?? defaultConfig.visible),
-            alpha: customConfig.alpha ?? 1.0,
-          };
-
-          // Put non-layer children in gameplay layer
-          const layerChildren =
-            layerType === "gameplay" ? nonLayerChildren : null;
-
-          return React.createElement(
-            Layer,
-            { key: layerType, ...layerProps },
-            layerChildren
-          );
-        });
-
-        // Combine auto-layers with existing layer children
-        return [...layerChildren, ...autoLayers];
-      }
-
-      // If no non-layer children, return existing layer children
-      return layerChildren;
-    },
-    [debug, customLayers]
-  );
-
-  // Update reconciler when children change
   useEffect(() => {
-    if (containerRef.current) {
-      const processedChildren = createLayersWithChildren(children);
-      GameReconciler.updateContainer(
-        React.createElement("game", { width, height }, processedChildren),
-        containerRef.current,
-        null,
-        () => {}
-      );
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const renderer = adapter ?? new CanvasAdapter();
+    renderer.initialize(canvas, width, height);
+    setCurrentAdapter(renderer);
+    const syncCamera = () => renderer.setCamera?.(camera.getSnapshot());
+    renderer.setCameraController?.(camera);
+    const stopCamera = renderer.setCameraController ? () => {} : camera.subscribe(syncCamera);
+    if (!renderer.setCameraController) syncCamera();
+    const container = GameReconciler.createContainer({
+      type: 'game' as const, props: { width, height }, children: [], adapter: renderer,
+    }, 0, null, false, null, '', console.error, null);
+    containerRef.current = container;
+    let frame: number | null = null;
+    let previous: number | null = null;
+    let mounted = true;
+    const tick = (time: number) => {
+      frame = null;
+      if (!mounted) return;
+      deltaTime.current = previous === null ? 0 : (time - previous) / 1000;
+      previous = time;
+      callbacks.current.forEach(callback => callback(deltaTime.current));
+      if (!mounted) return;
+      (renderer as RenderAdapter & { render?: () => void }).render?.();
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    mountCallback.current?.(canvas);
+    return () => {
+      mounted = false;
+      if (frame !== null) cancelAnimationFrame(frame);
+      GameReconciler.updateContainer(null, container, null, null);
+      GameReconciler.flushPassiveEffects();
+      containerRef.current = null;
+      callbacks.current.clear();
+      stopCamera();
+      renderer.destroy();
+      setCurrentAdapter(null);
+    };
+  }, [adapter, camera]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    if (canvasRef.current) {
+      if (canvasRef.current.width !== width) canvasRef.current.width = width;
+      if (canvasRef.current.height !== height) canvasRef.current.height = height;
     }
-  }, [children, width, height, createLayersWithChildren]);
+    GameReconciler.updateContainer(
+      <CameraProvider controller={camera}>
+        <GameLoopContext.Provider value={context}>
+          <CameraConfiguration width={width} height={height} worldWidth={worldWidth} worldHeight={worldHeight}
+            cameraX={cameraX} cameraY={cameraY}>{null}</CameraConfiguration>
+          {React.createElement('game', { width, height }, createLayers(children, debug, layers))}
+        </GameLoopContext.Provider>
+      </CameraProvider>, container, null, null);
+  }, [adapter, camera, children, width, height, worldWidth, worldHeight, cameraX, cameraY, debug, layers, context]);
 
-  const contextValue: GameLoopContext = {
-    addUpdateCallback,
-    deltaTime: deltaTimeRef.current,
-  };
-
-  // Check if we're being used with the pure render function
-  // If so, return game elements instead of canvas
-  const processedChildren = createLayersWithChildren(children);
-
-  // Create game element
-  const gameElement = React.createElement(
-    "game",
-    { width, height },
-    processedChildren
-  );
-
-  // For pure ReactGame render, return game elements (render function provides context)
-  // For React DOM usage, return canvas element with context
-  if (typeof window !== "undefined" && (window as any).__reactGameRender) {
-    // Pure ReactGame render - return game elements (context provided by render function)
-    return gameElement;
-  } else {
-    // React DOM usage - return canvas element with context
-    return (
-      <GameLoopContext.Provider value={contextValue}>
-        <canvas
-          ref={canvasRef}
-          width={width}
-          height={height}
-          style={{ display: "block", imageRendering: "pixelated" }}
-        />
-      </GameLoopContext.Provider>
-    );
-  }
+  return <canvas ref={canvasRef} width={width} height={height} style={{ display: 'block' }} />;
 }
-
-export { GameLoopContext };

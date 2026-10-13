@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
-import { Button, Panel, Scene, Sprite, Text, useGameLoop } from 'react-game';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Button, Layer, Panel, Scene, Sprite, Text, useCamera, useGameLoop } from 'react-game';
 import { HarborWorld } from './HarborWorld';
 import materialIcon from './assets/world/material-crate.svg';
 import cargoIcon from './assets/world/cargo-crate.svg';
 import { getActionAvailability, getProductionDuration, NIGHT_PORT_CONFIG as content,
   type GameAction, type ProductionJob } from './game';
 import { GameSession, SAVE_KEY, type SessionResult } from './game/persistence';
-import { getScreenLayout, getWorldOffset, LOCATIONS, WORLD_TARGETS,
+import { getScreenLayout, getCameraBounds, getCameraTarget, LOCATIONS, WORLD_TARGETS,
   type HarborLocation, type WorldTarget, type WorldEvent, type WorldEvents } from './layout';
 
 const palette = {
@@ -36,15 +36,38 @@ export function NightPort({ width, height = 800 }: { width: number; height?: num
   const [quantity, setQuantity] = useState<number>(content.recipe.materialCost);
   const [now, setNow] = useState(Date.now);
   const [worldEvents, setWorldEvents] = useState<WorldEvents>({});
-  const [toast, setToast] = useState({ text: '', until: 0 });
+  const [toast, setToast] = useState(() => ({ text: 'Drag the harbor to explore. Tap objects to interact.', until: Date.now() + 6000 }));
   const slots = useRef(new Map(session.initial.state.jobs.map((job, index) => [job.id, index])));
   const layout = getScreenLayout(width, height);
-  const camera = useRef(getWorldOffset(layout, selected));
-  const previousSize = useRef(`${width}:${height}`);
-  if (previousSize.current !== `${width}:${height}`) {
-    camera.current = getWorldOffset(layout, selected);
-    previousSize.current = `${width}:${height}`;
-  }
+  const camera = useCamera();
+  const navigation = useRef<{ x: number; y: number } | null>(null);
+  const previousLayout = useRef<typeof layout | null>(null);
+  const { setBounds, setCamera, setDragEnabled } = camera;
+
+  useLayoutEffect(() => {
+    const previous = previousLayout.current;
+    const target = previous ? {
+      x: (camera.x + previous.width / 2) / previous.artWidth * layout.artWidth - width / 2,
+      y: (camera.y + previous.height / 2) / previous.worldHeight * layout.worldHeight - height / 2,
+    } : getCameraTarget(layout, 'workshop');
+    setBounds(getCameraBounds(layout));
+    setCamera(target.x, target.y);
+    previousLayout.current = layout;
+    navigation.current = null;
+  }, [width, height, layout.artWidth, setBounds, setCamera]);
+
+  useLayoutEffect(() => {
+    setDragEnabled(!saveError && !confirmReset && !settings && !inspected);
+  }, [saveError, confirmReset, settings, inspected, setDragEnabled]);
+
+  useEffect(() => {
+    if (!camera.isDragging) return;
+    navigation.current = null;
+    const center = (camera.x + width / 2) / layout.artWidth;
+    const nearest = (Object.keys(LOCATIONS) as HarborLocation[]).reduce((best, id) =>
+      Math.abs(LOCATIONS[id].x - center) < Math.abs(LOCATIONS[best].x - center) ? id : best, 'supplier');
+    setSelected(nearest);
+  }, [camera.isDragging, camera.x, width, layout.artWidth]);
   const benchJobs: (ProductionJob | undefined)[] = [undefined, undefined];
   for (const job of state.jobs) benchJobs[slots.current.get(job.id) ?? 0] = job;
 
@@ -82,13 +105,22 @@ export function NightPort({ width, height = 800 }: { width: number; height?: num
   }, [session]);
 
   useGameLoop(delta => {
-    const destination = getWorldOffset(layout, selected);
-    camera.current += (destination - camera.current) * (1 - Math.exp(-Math.min(delta, 0.1) * 12));
-    if (Math.abs(destination - camera.current) < 0.1) camera.current = destination;
+    if (camera.isDragging || inspected || settings || saveError || confirmReset) navigation.current = null;
+    const destination = navigation.current;
+    if (destination) {
+      const step = 1 - Math.exp(-Math.min(delta, 0.1) * 12);
+      const x = camera.x + (destination.x - camera.x) * step;
+      const y = camera.y + (destination.y - camera.y) * step;
+      if (Math.hypot(destination.x - x, destination.y - y) < 0.2) {
+        setCamera(destination.x, destination.y);
+        navigation.current = null;
+      } else setCamera(x, y);
+    }
     setNow(Date.now());
   });
 
   function inspect(target: WorldTarget) {
+    navigation.current = null;
     setSelected(WORLD_TARGETS[target].location);
     setInspected(target);
     setSettings(false);
@@ -97,6 +129,10 @@ export function NightPort({ width, height = 800 }: { width: number; height?: num
     setSelected(location);
     setInspected(null);
     setSettings(false);
+  }
+  function navigate(location: HarborLocation) {
+    select(location);
+    navigation.current = getCameraTarget(layout, location);
   }
   function act(action: GameAction, origin?: WorldTarget) {
     if (saveError || confirmReset) return;
@@ -134,7 +170,7 @@ export function NightPort({ width, height = 800 }: { width: number; height?: num
     const cardWidth = Math.min(width - 28, 500);
     const cardHeight = Math.min(352, height - 32);
     const canReset = saveError?.code === 'invalid-save' || saveError?.code === 'unsupported-version';
-    return <Scene width={width} height={height} backgroundColor={palette.ink}>
+    return <Layer name="ui"><Scene width={width} height={height} backgroundColor={palette.ink}>
       <Panel x={(width - cardWidth) / 2} y={(height - cardHeight) / 2} width={cardWidth} height={cardHeight}
         fill={palette.panel} borderColor={palette.edge} radius={9}>
         <Text x={18} y={18} width={cardWidth - 36} height={53} fontSize={22} fontFamily={titleFont}
@@ -153,7 +189,7 @@ export function NightPort({ width, height = 800 }: { width: number; height?: num
           label={confirmReset ? 'Cancel' : 'Reset saved progress…'} onPress={() => setConfirmReset(value => !value)}
           fill="#243941" hoverFill="#3a5054" pressedFill="#49605a" color={palette.cream} fontSize={13} radius={5} />}
       </Panel>
-    </Scene>;
+    </Scene></Layer>;
   }
 
   const ready = state.jobs.some(job => now >= job.completesAt);
@@ -179,8 +215,8 @@ export function NightPort({ width, height = 800 }: { width: number; height?: num
   const popupWidth = Math.min(width - 28, 320);
   const popupHeight = inspected === 'supplies' ? 228 : 206;
   const targetPoint = inspected ? WORLD_TARGETS[inspected] : null;
-  const pointX = targetPoint ? camera.current + targetPoint.x / 1536 * layout.artWidth : width / 2;
-  const pointY = targetPoint ? layout.worldY + targetPoint.y / 1024 * layout.worldHeight : height / 2;
+  const pointX = targetPoint ? targetPoint.x / 1536 * layout.artWidth - camera.x : width / 2;
+  const pointY = targetPoint ? targetPoint.y / 1024 * layout.worldHeight - camera.y : height / 2;
   const popupX = Math.max(14, Math.min(width - popupWidth - 14, pointX - popupWidth / 2));
   const popupY = Math.max(short ? 12 : hudHeight + 8, Math.min(height - 78 - popupHeight, pointY + 30));
   let title = '', detail = '', label = '';
@@ -222,15 +258,19 @@ export function NightPort({ width, height = 800 }: { width: number; height?: num
   }
   const availability = action ? getActionAvailability(state, action, now) : { allowed: false };
 
-  return <Scene width={width} height={height} backgroundColor={palette.ink}>
-    <HarborWorld layout={layout} state={state} now={now} selected={selected} benchJobs={benchJobs}
-      onSelect={select} onInspect={inspect} onAct={act} events={worldEvents} worldX={camera.current} />
+  return <>
+    <Layer name="gameplay" cameraAffected>
+      <HarborWorld layout={layout} state={state} now={now} selected={selected} benchJobs={benchJobs}
+        onSelect={select} onInspect={inspect} onAct={act} events={worldEvents} cameraX={camera.x} cameraY={camera.y} />
+    </Layer>
+    <Layer name="ui" cameraAffected={false}>
+    <Scene width={width} height={height} backgroundColor="transparent">
     <Button x={0} y={0} width={width} height={hudHeight} label="" disabled onPress={() => {}}
       fill="transparent" disabledFill="transparent" />
     <Panel width={width} height={hudHeight} fill={palette.ink} alpha={0.87} />
     <Text x={16} y={14} width={180} text="NIGHT PORT" fontFamily={titleFont}
       fontSize={narrowHud ? 21 : 24} fontWeight={700} color={palette.cream} />
-    {!narrowHud && <Text x={17} y={45} width={180} text="THE OLD WHARF · NIGHT SHIFT" fontSize={8} color={palette.muted} />}
+    {!narrowHud && <Text x={17} y={45} width={180} text="DRAG TO EXPLORE · TAP TO INTERACT" fontSize={8} color={palette.muted} />}
     {resources.map((resource, index) => <Panel key={resource.label} x={statsX + index * statWidth} y={statsY}
       width={statWidth} height={36} fill="transparent">
       {index === 0 ? <Panel x={0} y={5} width={11} height={11} fill={palette.gold} borderColor="#ffe1a1" radius={6} />
@@ -243,10 +283,12 @@ export function NightPort({ width, height = 800 }: { width: number; height?: num
       text={hint} fontSize={11} color={palette.gold} />}
     <Button x={width - 54} y={3} width={44} height={40} label="···" onPress={() => { setSettings(value => !value); setInspected(null); }}
       fill="transparent" hoverFill="#243941" pressedFill="#354b50" color={palette.muted} fontSize={23} radius={5} />
+    <Button x={(width - navWidth) / 2} y={layout.tabsY} width={navWidth} height={50} label="" disabled onPress={() => {}}
+      fill="transparent" disabledFill="transparent" />
     <Panel x={(width - navWidth) / 2} y={layout.tabsY} width={navWidth} height={50} fill="#091b24" alpha={0.96} borderColor="#46564d" radius={8}>
       {(Object.keys(LOCATIONS) as HarborLocation[]).map((id, index) => <Button key={id}
         x={index * navWidth / 3 + 3} y={3} width={navWidth / 3 - 6} height={44}
-        label={id === 'supplier' ? 'Supplies' : id === 'workshop' ? 'Packing yard' : 'East pier'} onPress={() => select(id)}
+        label={id === 'supplier' ? 'Supplies' : id === 'workshop' ? 'Packing yard' : 'East pier'} onPress={() => navigate(id)}
         fill={selected === id ? '#475341' : 'transparent'} hoverFill="#30434a" pressedFill="#405346"
         color={selected === id ? palette.cream : palette.muted} fontSize={12} radius={5} />)}
     </Panel>
@@ -280,5 +322,7 @@ export function NightPort({ width, height = 800 }: { width: number; height?: num
       <Button x={14} y={78} width={Math.min(width - 56, 252)} height={44} label="Reset progress…" onPress={() => { setSettings(false); setConfirmReset(true); }}
         fill="#293c3c" hoverFill="#3d5250" pressedFill="#405346" color={palette.cream} fontSize={12} radius={5} />
     </Panel>}
-  </Scene>;
+    </Scene>
+    </Layer>
+  </>;
 }

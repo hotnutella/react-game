@@ -1,3 +1,11 @@
+import type { CameraController } from '../camera/CameraController';
+
+// Camera information interface
+export interface CameraInfo {
+  x: number;
+  y: number;
+}
+
 // Adapter interface for pluggable rendering engines
 export interface RenderAdapter {
   // Lifecycle methods
@@ -9,6 +17,11 @@ export interface RenderAdapter {
   endFrame(): void;
   clear(color?: string): void;
   
+  // Camera management
+  setCamera?(camera: CameraInfo): void;
+  /** Bind a root-owned camera, including pointer dragging when the adapter supports it. */
+  setCameraController?(camera: CameraController | null): void;
+
   // Object management
   createSprite(props: any, componentInfo?: any): any; // Returns engine-specific sprite object - props will be SpriteProps
   updateSprite(sprite: any, props: any): void;

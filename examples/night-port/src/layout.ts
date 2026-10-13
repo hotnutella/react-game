@@ -1,3 +1,5 @@
+import type { CameraBounds } from 'react-game';
+
 export type HarborLocation = 'supplier' | 'workshop' | 'delivery';
 export type WorldTarget = 'supplies' | 'bench1' | 'bench2' | 'tools' | 'errand' | 'smallContract' | 'largeContract';
 export interface WorldEvent {
@@ -26,14 +28,13 @@ export const LOCATIONS: Record<HarborLocation, { name: string; number: string; x
   delivery: { name: 'East pier', number: '03', x: 0.82, y: 0.59 },
 };
 
-/** Fill the viewport with the harbor; portrait screens pan between its locations. */
+/** Keep the harbor larger than the viewport so the player can explore both axes. */
 export function getScreenLayout(width: number, height = 800) {
   const compact = width < 900;
   const padding = compact ? 14 : 24;
-  const artWidth = Math.max(width, height * 1.5, compact ? 900 : 0);
+  const artWidth = Math.max(width * 1.2, height * 1.8, compact ? 1000 : 1536);
   const worldHeight = artWidth * 2 / 3;
-  const worldY = (height - worldHeight) / 2;
-  return { compact, padding, artWidth, worldY, worldHeight, width, height,
+  return { compact, padding, artWidth, worldHeight, width, height,
     tabsY: height - 66 };
 }
 
@@ -46,8 +47,17 @@ export function getViewportSize() {
   };
 }
 
-export function getWorldOffset(layout: ScreenLayout, location: HarborLocation) {
-  if (layout.artWidth <= layout.width) return 0;
-  return Math.max(layout.width - layout.artWidth,
-    Math.min(0, layout.width / 2 - LOCATIONS[location].x * layout.artWidth));
+export function getCameraBounds(layout: ScreenLayout): CameraBounds {
+  return { minX: 0, minY: 0, maxX: Math.max(0, layout.artWidth - layout.width),
+    maxY: Math.max(0, layout.worldHeight - layout.height) };
+}
+
+export function getCameraTarget(layout: ScreenLayout, location: HarborLocation) {
+  const bounds = getCameraBounds(layout);
+  const hudHeight = layout.width < 700 ? (layout.height < 500 ? 82 : 112) : 82;
+  const centerY = (hudHeight + layout.tabsY) / 2;
+  return {
+    x: Math.max(bounds.minX, Math.min(bounds.maxX, LOCATIONS[location].x * layout.artWidth - layout.width / 2)),
+    y: Math.max(bounds.minY, Math.min(bounds.maxY, LOCATIONS[location].y * layout.worldHeight - centerY)),
+  };
 }

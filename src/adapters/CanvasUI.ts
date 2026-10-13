@@ -1,3 +1,4 @@
+import type { CameraController } from '../camera/CameraController';
 import type { TextProps, PanelProps, ButtonProps } from '../components/Core/UI';
 
 export type UIType = 'text' | 'panel' | 'button';
@@ -104,15 +105,38 @@ export function renderUI(ctx: CanvasRenderingContext2D, object: CanvasUIObject):
   ctx.restore();
 }
 
-/** One pointer owner per canvas; no synthetic mouse events or per-button listeners. */
+export interface CanvasPointerHit {
+  object: CanvasUIObject;
+  cameraAffected: boolean;
+}
+
+interface PointerGesture {
+  object?: CanvasUIObject;
+  id: number;
+  startX: number;
+  startY: number;
+  lastX: number;
+  lastY: number;
+  panAllowed: boolean;
+  dragging: boolean;
+  cancelled: boolean;
+  camera?: CameraController;
+}
+
+/** One pointer owner arbitrates button taps and bounded camera drags. */
 export class CanvasPointer {
   private hovered?: CanvasUIObject;
-  private active?: { object: CanvasUIObject; id: number; clientX: number; clientY: number };
+  private active?: PointerGesture;
   private cleanups: (() => void)[] = [];
   private originalCursor: string;
+  private originalTouchAction: string;
+  private panEnabled = false;
 
-  constructor(private canvas: HTMLCanvasElement, private hit: (x: number, y: number) => CanvasUIObject | null) {
+  constructor(private canvas: HTMLCanvasElement,
+    private hit: (x: number, y: number) => CanvasPointerHit | null,
+    private getCamera: () => CameraController | undefined = () => undefined) {
     this.originalCursor = canvas.style?.cursor ?? '';
+    this.originalTouchAction = canvas.style?.touchAction ?? '';
     const listen = (target: EventTarget, name: string, handler: EventListener) => {
       target.addEventListener(name, handler);
       this.cleanups.push(() => target.removeEventListener(name, handler));
@@ -126,56 +150,110 @@ export class CanvasPointer {
     if (typeof window !== 'undefined') listen(window, 'blur', this.reset);
   }
 
+  configurePan(enabled: boolean): void {
+    this.panEnabled = enabled;
+    if (this.canvas.style) this.canvas.style.touchAction = enabled ? 'none' : this.originalTouchAction;
+    if (!enabled && this.active?.panAllowed) this.cancel();
+    this.cursor();
+  }
+
   private enabled(object?: CanvasUIObject): object is CanvasUIObject {
     return !!object && !(object.props as ButtonProps).disabled && object.props.visible !== false &&
       (object.props.alpha ?? 1) > 0;
   }
 
-  private target(event: PointerEvent): CanvasUIObject | null {
+  private target(event: PointerEvent): CanvasPointerHit | null {
     const rect = this.canvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
+    if (rect.width <= 0 || rect.height <= 0 || !Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) return null;
     if (event.clientX < rect.left || event.clientY < rect.top ||
         event.clientX >= rect.left + rect.width || event.clientY >= rect.top + rect.height) return null;
     return this.hit((event.clientX - rect.left) * this.canvas.width / rect.width,
       (event.clientY - rect.top) * this.canvas.height / rect.height);
   }
 
+  private cursor(): void {
+    if (this.canvas.style) this.canvas.style.cursor = this.active?.dragging ? 'grabbing'
+      : this.hovered ? 'pointer' : this.panEnabled ? 'grab' : this.originalCursor;
+  }
+
   private hover(object: CanvasUIObject | null): void {
     if (this.hovered) this.hovered.hovered = false;
     this.hovered = this.enabled(object ?? undefined) ? object! : undefined;
     if (this.hovered) this.hovered.hovered = true;
-    if (this.canvas.style) this.canvas.style.cursor = this.hovered ? 'pointer' : this.originalCursor;
+    this.cursor();
   }
 
   private down = (event: PointerEvent): void => {
     if (event.button !== 0 || event.isPrimary === false || this.active) return;
-    const object = this.target(event);
-    if (!this.enabled(object ?? undefined)) return;
-    this.active = { object: object!, id: event.pointerId, clientX: event.clientX, clientY: event.clientY };
-    object!.pressed = true;
-    if (event.pointerType !== 'touch') this.hover(object);
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0 || !Number.isFinite(event.clientX) || !Number.isFinite(event.clientY) ||
+      event.clientX < rect.left || event.clientY < rect.top || event.clientX >= rect.left + rect.width ||
+      event.clientY >= rect.top + rect.height) return;
+    const hit = this.target(event);
+    const object = hit?.object;
+    const camera = this.getCamera();
+    const panAllowed = Boolean(camera?.getSnapshot().dragEnabled && (!hit || hit.cameraAffected));
+    if (!this.enabled(object) && !panAllowed) return;
+    this.active = { object: this.enabled(object) ? object : undefined, id: event.pointerId,
+      startX: event.clientX, startY: event.clientY, lastX: event.clientX, lastY: event.clientY,
+      panAllowed, dragging: false, cancelled: false, camera };
+    if (this.active.object) this.active.object.pressed = true;
+    if (event.pointerType !== 'touch') this.hover(object ?? null);
+    if (panAllowed) event.preventDefault?.();
     try { this.canvas.setPointerCapture?.(event.pointerId); } catch { /* The pointer may already be gone. */ }
   };
 
   private movedTooFar(event: PointerEvent): boolean {
-    return !!this.active && Math.hypot(event.clientX - this.active.clientX, event.clientY - this.active.clientY) > 10;
+    return !!this.active && Math.hypot(event.clientX - this.active.startX, event.clientY - this.active.startY) > 10;
   }
 
   private move = (event: PointerEvent): void => {
-    if (event.isPrimary === false) return;
-    const object = this.target(event);
-    if (this.active?.id === event.pointerId &&
-        (this.movedTooFar(event) || object !== this.active.object)) this.cancel();
-    if (event.pointerType !== 'touch') this.hover(object);
+    if (event.isPrimary === false || (this.active && this.active.id !== event.pointerId)) return;
+    const hit = this.target(event);
+    const active = this.active;
+    if (active?.panAllowed) {
+      if (!active.camera?.getSnapshot().dragEnabled) { this.reset(); return; }
+      if (!active.dragging && this.movedTooFar(event)) {
+        active.dragging = true;
+        active.cancelled = true;
+        if (active.object) active.object.pressed = false;
+        active.camera.setDragging(true);
+      }
+      if (this.active !== active) return;
+      if (active.dragging) {
+        const rect = this.canvas.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0 || !Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) {
+          this.reset();
+          return;
+        }
+        const dx = (event.clientX - active.lastX) * this.canvas.width / rect.width;
+        const dy = (event.clientY - active.lastY) * this.canvas.height / rect.height;
+        active.lastX = event.clientX;
+        active.lastY = event.clientY;
+        active.camera.moveCamera(-dx, -dy);
+        this.hover(null);
+        event.preventDefault?.();
+        return;
+      }
+      if (hit?.object !== active.object) {
+        active.cancelled = true;
+        if (active.object) active.object.pressed = false;
+      }
+    } else if (active && (this.movedTooFar(event) || hit?.object !== active.object)) {
+      this.cancel();
+    }
+    if (event.pointerType !== 'touch') this.hover(hit?.object ?? null);
   };
 
   private up = (event: PointerEvent): void => {
     if (this.active?.id !== event.pointerId || event.button !== 0) return;
-    const object = this.active.object;
-    const activate = !this.movedTooFar(event) && this.target(event) === object && this.enabled(object);
+    const active = this.active;
+    const object = active.object;
+    const activate = !active.cancelled && !active.dragging && !this.movedTooFar(event) &&
+      this.target(event)?.object === object && this.enabled(object);
     this.cancel();
-    if (event.pointerType === 'touch') this.hover(null);
-    if (activate) (object.props as ButtonProps).onPress();
+    this.hover(event.pointerType === 'touch' ? null : this.target(event)?.object ?? null);
+    if (activate && object) (object.props as ButtonProps).onPress();
   };
 
   private cancelEvent = (event: PointerEvent): void => {
@@ -183,7 +261,12 @@ export class CanvasPointer {
   };
 
   private leave = (event: PointerEvent): void => {
-    if (this.active?.id === event.pointerId) this.cancel();
+    if (this.active?.id === event.pointerId) {
+      if (this.active.panAllowed) {
+        this.active.cancelled = true;
+        if (this.active.object) this.active.object.pressed = false;
+      } else this.cancel();
+    }
     this.hover(null);
   };
 
@@ -191,15 +274,23 @@ export class CanvasPointer {
     const active = this.active;
     this.active = undefined;
     if (!active) return;
-    active.object.pressed = false;
+    if (active.object) active.object.pressed = false;
+    active.camera?.setDragging(false);
     try { this.canvas.releasePointerCapture?.(active.id); } catch { /* Already released or cancelled. */ }
+    this.cursor();
   }
 
   private reset = (): void => { this.cancel(); this.hover(null); };
 
   invalidate(object: CanvasUIObject, removed = false): void {
     if (!removed && this.enabled(object)) return;
-    if (this.active?.object === object) this.cancel();
+    if (this.active?.object === object) {
+      if (this.active.panAllowed) {
+        this.active.cancelled = true;
+        this.active.object.pressed = false;
+        this.active.object = undefined;
+      } else this.cancel();
+    }
     if (this.hovered === object) this.hover(null);
   }
 
@@ -207,5 +298,9 @@ export class CanvasPointer {
     this.reset();
     for (const cleanup of this.cleanups) cleanup();
     this.cleanups.length = 0;
+    if (this.canvas.style) {
+      this.canvas.style.cursor = this.originalCursor;
+      this.canvas.style.touchAction = this.originalTouchAction;
+    }
   }
 }

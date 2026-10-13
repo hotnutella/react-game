@@ -191,18 +191,19 @@ test('inserting and reordering keyed UI preserves drawing and topmost hit order'
   assert.deepEqual(calls, ['c', 'a']);
 });
 
-test('hit testing follows visible layer order in screen coordinates', t => {
+test('hit testing follows visible layers and camera offsets while UI stays in screen coordinates', t => {
   const ui = setup(t);
   const adapter = new CanvasAdapter();
   adapter.initialize(ui.canvas, 600, 400);
   t.after(() => adapter.destroy());
-  const gameplay = adapter.createLayer({ name: 'gameplay', zIndex: 10 });
-  const overlay = adapter.createLayer({ name: 'ui', zIndex: 20 });
-  const sprite = adapter.createSprite({ x: 10, y: 10, width: 40, height: 40 }, { type: 'sprite', id: 'world', props: {} });
+  const gameplay = adapter.createLayer({ name: 'gameplay', zIndex: 10, cameraAffected: true });
+  const overlay = adapter.createLayer({ name: 'ui', zIndex: 20, cameraAffected: false });
+  const sprite = adapter.createSprite({ x: 110, y: 100, width: 40, height: 40 }, { type: 'sprite', id: 'world', props: {} });
   const control = adapter.createUI('button', { x: 10, y: 10, width: 40, height: 40, label: 'Overlay', onPress() {} },
     { type: 'button', id: 'overlay', props: {} });
   adapter.addChild(gameplay, sprite);
   adapter.addChild(overlay, control);
+  adapter.setCamera({ x: 100, y: 90 });
   assert.equal(adapter.hitTest(20, 20)?.id, 'overlay');
   adapter.updateLayer(overlay, { name: 'ui', visible: false });
   assert.equal(adapter.hitTest(20, 20)?.id, 'world');

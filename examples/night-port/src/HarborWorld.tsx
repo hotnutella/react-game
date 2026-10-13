@@ -26,7 +26,8 @@ export interface HarborWorldProps {
   onInspect: (target: WorldTarget) => void;
   onAct: (action: GameAction, target?: WorldTarget) => void;
   events: WorldEvents;
-  worldX: number;
+  cameraX: number;
+  cameraY: number;
 }
 
 const transparent = {
@@ -47,10 +48,12 @@ const regions: Record<WorldTarget, { width: number; height: number }> = {
 
 /** Animation reads the session clock and independent action events; it never grants resources. */
 export function HarborWorld({ layout, state, benchJobs, now, selected, onSelect, onInspect,
-  onAct, events, worldX }: HarborWorldProps) {
+  onAct, events, cameraX, cameraY }: HarborWorldProps) {
   const scale = layout.artWidth / 1536;
-  const px = (x: number) => worldX + x * scale;
-  const py = (y: number) => layout.worldY + y * scale;
+  const px = (x: number) => x * scale;
+  const py = (y: number) => y * scale;
+  const screenX = (x: number) => px(x) - cameraX;
+  const screenY = (y: number) => py(y) - cameraY;
   const age = (kind: keyof WorldEvents) => events[kind] ? Math.max(0, now - events[kind]!.startedAt) : Infinity;
   const purchaseAge = age('purchase');
   const collectAge = age('collect');
@@ -122,14 +125,15 @@ export function HarborWorld({ layout, state, benchJobs, now, selected, onSelect,
   const labelBottom = layout.tabsY - 44;
   const worldLabels = targets.filter(target => {
     const point = WORLD_TARGETS[target];
-    return selected === point.location && px(point.x) > 22 && px(point.x) < layout.width - 22;
+    return selected === point.location && screenX(point.x) > 22 && screenX(point.x) < layout.width - 22
+      && screenY(point.y) > 0 && screenY(point.y) < layout.height;
   }).map(target => {
     const point = WORLD_TARGETS[target];
     const text = label(target);
     const width = Math.min(layout.width - 16, Math.max(82, text.length * 6.1 + 22));
-    const x = Math.max(8, Math.min(layout.width - width - 8, px(point.x) - width / 2));
-    const desiredY = target === 'tools' ? py(point.y) - Math.max(48, regions.tools.height * scale) - 13
-      : py(point.y) + (target === 'bench1' || target === 'bench2' ? 17 : 8);
+    const x = Math.max(8, Math.min(layout.width - width - 8, screenX(point.x) - width / 2));
+    const desiredY = target === 'tools' ? screenY(point.y) - Math.max(48, regions.tools.height * scale) - 13
+      : screenY(point.y) + (target === 'bench1' || target === 'bench2' ? 17 : 8);
     return { target, text, width, x, y: Math.max(labelTop, Math.min(labelBottom, desiredY)) };
   }).sort((left, right) => left.y - right.y);
   const overlap = (left: typeof worldLabels[number], right: typeof worldLabels[number]) =>
@@ -152,7 +156,7 @@ export function HarborWorld({ layout, state, benchJobs, now, selected, onSelect,
   }
 
   return <>
-    <Sprite texture={harbor} x={worldX} y={layout.worldY} width={layout.artWidth} height={layout.worldHeight} />
+    <Sprite texture={harbor} x={0} y={0} width={layout.artWidth} height={layout.worldHeight} />
 
     {[{ x: 280, y: 704, width: 230 }, { x: 790, y: 834, width: 250 }, { x: 1244, y: 734, width: 220 },
       { x: 1410, y: 248, width: 125 }, { x: 123, y: 171, width: 170 }].map((water, index) =>
@@ -302,7 +306,7 @@ export function HarborWorld({ layout, state, benchJobs, now, selected, onSelect,
     {worldLabels.map(({ target, text, width, x, y }) => {
       const isBench = target === 'bench1' || target === 'bench2';
       const press = () => isBench ? useBench(target === 'bench1' ? 0 : 1) : inspect(target);
-      return <Panel key={`label-${target}`} fill="transparent" width={0} height={0}>
+      return <Panel key={`label-${target}`} x={cameraX} y={cameraY} fill="transparent" width={0} height={0}>
         <Panel x={x} y={y} width={width} height={25} radius={12}
           fill="#0c232a" borderColor="#a79162" borderWidth={0.5} alpha={0.87} />
         <Text x={x + 8} y={y + 6} width={width - 16} height={16}
@@ -311,12 +315,12 @@ export function HarborWorld({ layout, state, benchJobs, now, selected, onSelect,
       </Panel>;
     })}
 
-    {delivering && deliveryAge < 2700 && px(dock.x) > 24 && px(dock.x) < layout.width - 24 &&
-      <Text x={Math.max(8, Math.min(layout.width - 150, px(dock.x) - 75))}
+    {delivering && deliveryAge < 2700 && screenX(dock.x) > 24 && screenX(dock.x) < layout.width - 24 &&
+      <Text x={cameraX + Math.max(8, Math.min(layout.width - 150, screenX(dock.x) - 75))}
         y={py(dock.y - 88) - ease(clamp(deliveryAge / 2700)) * 42} width={150} height={28}
         text={`+${events.delivery?.amount ?? content.smallContract.moneyReward}`} align="center" fontSize={25} fontWeight={700}
         color="#f4d58e" alpha={1 - clamp((deliveryAge - 1700) / 1000)} />}
-    {age('errand') < 1700 && px(WORLD_TARGETS.errand.x) > 24 && px(WORLD_TARGETS.errand.x) < layout.width - 24 &&
+    {age('errand') < 1700 && screenX(WORLD_TARGETS.errand.x) > 24 && screenX(WORLD_TARGETS.errand.x) < layout.width - 24 &&
       <Text x={px(WORLD_TARGETS.errand.x) - 44} y={py(WORLD_TARGETS.errand.y - 115) - clamp(age('errand') / 1700) * 35}
         width={88} height={25} text="+10" align="center" fontSize={22} fontWeight={700} color="#f4d58e"
         alpha={1 - clamp((age('errand') - 700) / 1000)} />}

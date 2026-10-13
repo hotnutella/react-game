@@ -1,8 +1,9 @@
-import type { RenderAdapter } from './RenderAdapter';
+import type { RenderAdapter, CameraInfo } from './RenderAdapter';
 import type { SpriteProps } from '../components/Core/Sprite';
 import type { SceneProps } from '../components/Core/Scene';
 import type { LayerProps } from '../components/Core/Layer';
 import { CanvasPointer, renderUI, type CanvasUIObject, type UIType } from './CanvasUI';
+import type { CameraController } from '../camera/CameraController';
 
 interface ComponentInfo {
   type: string;
@@ -31,6 +32,7 @@ interface CanvasLayer {
   zIndex: number;
   visible: boolean;
   alpha: number;
+  cameraAffected: boolean;
   children: (CanvasScene | CanvasSprite | CanvasUIObject)[];
 }
 
@@ -53,6 +55,9 @@ export class CanvasAdapter implements RenderAdapter {
   private lastRenderTime = 0;
   private isDirty = true;
   private lastSceneState?: string;
+  private camera: CameraInfo = { x: 0, y: 0 };
+  private cameraController?: CameraController;
+  private cameraCleanup?: () => void;
 
   initialize(canvas: HTMLCanvasElement, width: number, height: number): void {
     this.destroyed = false;
@@ -69,15 +74,18 @@ export class CanvasAdapter implements RenderAdapter {
     // Enable image smoothing for better quality
     this.ctx.imageSmoothingEnabled = true;
     this.pointer = new CanvasPointer(canvas, (x, y) => {
-      const object = this.findObjectAtPosition(x, y, true);
-      return object && 'kind' in object ? object : null;
-    });
+      const hit = this.findObjectAtPosition(x, y, true);
+      return hit && 'kind' in hit.object ? { object: hit.object, cameraAffected: hit.cameraAffected } : null;
+    }, () => this.cameraController);
   }
 
   destroy(): void {
     this.destroyed = true;
     this.pointer?.destroy();
     this.pointer = undefined;
+    this.cameraCleanup?.();
+    this.cameraCleanup = undefined;
+    this.cameraController = undefined;
     for (const [image, reject] of this.pendingTextureLoads) {
       image.onload = null;
       image.onerror = null;
@@ -111,6 +119,34 @@ export class CanvasAdapter implements RenderAdapter {
     } else {
       this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     }
+  }
+
+  setCamera(camera: CameraInfo): void {
+    if (!Number.isFinite(camera.x) || !Number.isFinite(camera.y)) {
+      throw new RangeError('Camera coordinates must be finite numbers.');
+    }
+    if (this.cameraController) {
+      this.cameraController.setCamera(camera.x, camera.y);
+      return;
+    }
+    this.camera = { ...camera };
+    this.markDirty();
+  }
+
+  setCameraController(camera: CameraController | null): void {
+    this.pointer?.configurePan(false);
+    this.cameraCleanup?.();
+    this.cameraController = camera ?? undefined;
+    this.cameraCleanup = undefined;
+    if (!camera) return;
+    const synchronize = () => {
+      const state = camera.getSnapshot();
+      this.camera = { x: state.x, y: state.y };
+      this.pointer?.configurePan(state.dragEnabled);
+      this.markDirty();
+    };
+    this.cameraCleanup = camera.subscribe(synchronize);
+    synchronize();
   }
 
   createSprite(props: SpriteProps, componentInfo?: ComponentInfo): CanvasSprite {
@@ -255,6 +291,7 @@ export class CanvasAdapter implements RenderAdapter {
       zIndex: props.zIndex ?? 0,
       visible: props.visible ?? true,
       alpha: props.alpha ?? 1.0,
+      cameraAffected: props.cameraAffected ?? true,
       children: [],
     };
     
@@ -279,6 +316,10 @@ export class CanvasAdapter implements RenderAdapter {
     }
     if (props.alpha !== undefined && layer.alpha !== props.alpha) {
       layer.alpha = props.alpha;
+      hasChanges = true;
+    }
+    if (props.cameraAffected !== undefined && layer.cameraAffected !== props.cameraAffected) {
+      layer.cameraAffected = props.cameraAffected;
       hasChanges = true;
     }
     
@@ -370,12 +411,13 @@ export class CanvasAdapter implements RenderAdapter {
     });
   }
 
-  // Hit tests use the same visible layer ordering as rendering.
+  // Hit tests use the same layer ordering and camera translation as rendering.
   hitTest(x: number, y: number): ComponentInfo | null {
-    return this.findObjectAtPosition(x, y)?.componentInfo ?? null;
+    return this.findObjectAtPosition(x, y)?.object.componentInfo ?? null;
   }
 
-  private findObjectAtPosition(x: number, y: number, buttonsOnly = false): CanvasSprite | CanvasUIObject | null {
+  private findObjectAtPosition(x: number, y: number, buttonsOnly = false):
+    { object: CanvasSprite | CanvasUIObject; cameraAffected: boolean } | null {
     const visit = (children: (CanvasScene | CanvasSprite | CanvasUIObject)[], px: number, py: number): CanvasSprite | CanvasUIObject | null => {
       for (let i = children.length - 1; i >= 0; i--) {
         const child = children[i];
@@ -399,12 +441,14 @@ export class CanvasAdapter implements RenderAdapter {
       for (let i = this.layers.length - 1; i >= 0; i--) {
         const layer = this.layers[i];
         if (!layer.visible || layer.alpha <= 0) continue;
-        const result = visit(layer.children, x, y);
-        if (result) return result;
+        const result = visit(layer.children, x + (layer.cameraAffected ? this.camera.x : 0),
+          y + (layer.cameraAffected ? this.camera.y : 0));
+        if (result) return { object: result, cameraAffected: layer.cameraAffected };
       }
       return null;
     }
-    return this.scene ? visit(this.scene.children, x, y) : null;
+    const result = this.scene ? visit(this.scene.children, x, y) : null;
+    return result ? { object: result, cameraAffected: false } : null;
   }
 
   // Render the current scene
@@ -429,8 +473,6 @@ export class CanvasAdapter implements RenderAdapter {
       for (const sprite of this.scene.children) {
         this.renderDisplayObject(sprite);
       }
-    } else {
-      console.log('No layers or scene to render');
     }
     
     this.endFrame();
@@ -444,11 +486,16 @@ export class CanvasAdapter implements RenderAdapter {
     // Apply layer-level alpha
     this.ctx.globalAlpha = layer.alpha;
     
+    // Apply camera transformation for camera-affected layers
+    if (layer.cameraAffected) {
+      this.ctx.translate(-this.camera.x, -this.camera.y);
+    }
+
     // Render all children in the layer
     for (const child of layer.children) {
       if (child.hasOwnProperty('children')) {
         // It's a scene
-        this.renderScene(child as CanvasScene);
+        this.renderScene(child as CanvasScene, layer.cameraAffected);
       } else {
         // It's a sprite
         this.renderDisplayObject(child as CanvasSprite | CanvasUIObject);
@@ -458,10 +505,12 @@ export class CanvasAdapter implements RenderAdapter {
     this.ctx.restore();
   }
 
-  private renderScene(scene: CanvasScene): void {
+  private renderScene(scene: CanvasScene, cameraAffected = false): void {
     // Render scene background color if specified
     if (scene.backgroundColor && scene.backgroundColor !== 'transparent') {
       this.ctx.save();
+      // Scene dimensions describe the viewport; only its children move through the world.
+      if (cameraAffected) this.ctx.translate(this.camera.x, this.camera.y);
       this.ctx.fillStyle = scene.backgroundColor;
       this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
       this.ctx.restore();

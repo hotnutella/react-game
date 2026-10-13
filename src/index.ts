@@ -2,13 +2,14 @@ import React from 'react';
 import { GameReconciler, setCurrentAdapter } from './reconciler';
 import { CanvasAdapter } from './adapters/CanvasAdapter';
 import type { UpdateCallback } from './components/Core/Game';
-import { GameLoopContext } from './components';
+import { Game, GameLoopContext } from './components';
 import { Layer, DEFAULT_LAYERS, type LayerType, type LayerProps } from './components/Core/Layer';
+import { CameraController, CameraProvider, type CameraOptions } from './camera';
 
 export { Game, Layer, Scene, Sprite, Animation, Interactive, GameLoopContext, Easing, DEFAULT_LAYERS } from './components';
 export type { GameProps, GameComponentProps, LayerProps, LayerType, SceneProps, SpriteProps, AnimationProps, AnimatableProps, EasingFunction, AnimationControls, UpdateCallback, InteractiveProps, InteractiveEventHandlers } from './components';
-export { useGameLoop, useDeltaTime, useUpdate, useKeyboard, useMouse, MouseButtons } from './hooks';
-export type { KeyboardState, MouseState, MousePosition, MouseMovement, DragEvent } from './hooks';
+export { useGameLoop, useDeltaTime, useUpdate, useKeyboard, useMouse, MouseButtons, useCamera, useCameraSync } from './hooks';
+export type { KeyboardState, MouseState, MousePosition, MouseMovement, DragEvent, CameraState, CameraActions, CameraContextValue, CameraBounds, CameraOptions } from './hooks';
 export { useManifest, withManifestProvider } from './manifest';
 export { Text, Panel, Button, Stack } from './components';
 export type { UIPositionProps, TextProps, PanelProps, ButtonProps, StackProps } from './components';
@@ -28,6 +29,10 @@ export type { Vector2, GameLoopCallback } from './shared/types';
 
 export interface RenderOptions {
   debug?: boolean;
+  /** Initial root-owned camera. Dragging is opt-in and bounds are explicit world coordinates. */
+  camera?: CameraOptions;
+  /** Set false when the root component returns its own sibling world and UI Layers. */
+  autoLayers?: boolean;
 }
 
 export interface RenderRoot {
@@ -43,6 +48,7 @@ let activeRoot: RenderRoot | null = null;
 
 // Function to auto-create layers if not present
 function createLayersWithChildren(children: React.ReactNode, debug: boolean = false): React.ReactNode {
+  if (React.isValidElement(children) && children.type === Game) return children;
   // Check if children already contain Layer components
   const childrenArray = React.Children.toArray(children);
   const layerChildren = childrenArray.filter(
@@ -77,7 +83,7 @@ function createLayersWithChildren(children: React.ReactNode, debug: boolean = fa
       const layerProps: LayerProps = {
         name: layerType,
         zIndex: defaultConfig.zIndex,
-        visible: (layerType === "debug" ? debug : true) && defaultConfig.visible,
+        visible: layerType === "debug" ? debug : defaultConfig.visible,
         alpha: 1.0,
       };
 
@@ -109,16 +115,12 @@ export function render(
     throw new Error('ReactGame already has an active render root. Call root.unmount() before rendering another game.');
   }
 
+  // Validate camera options before attaching canvas listeners or reserving this root.
+  const camera = new CameraController(options?.camera);
   const adapter = new CanvasAdapter();
   adapter.initialize(canvas, canvas.width, canvas.height);
+  adapter.setCameraController(camera);
   setCurrentAdapter(adapter);
-
-  const previousRenderFlag = typeof window !== 'undefined'
-    ? (window as any).__reactGameRender
-    : undefined;
-  if (typeof window !== 'undefined') {
-    (window as any).__reactGameRender = true;
-  }
 
   const callbacks = new Set<UpdateCallback>();
   let deltaTime = 0;
@@ -149,12 +151,14 @@ export function render(
     update(nextElement) {
       if (!mounted) throw new Error('Cannot update an unmounted ReactGame root.');
       try {
-        const children = createLayersWithChildren(nextElement, options?.debug ?? false);
+        const children = options?.autoLayers === false ? nextElement
+          : createLayersWithChildren(nextElement, options?.debug ?? false);
         const game = React.createElement('game', {
           width: canvas.width, height: canvas.height,
         }, children);
         GameReconciler.updateContainer(
-          React.createElement(GameLoopContext.Provider, { value: context }, game),
+          React.createElement(CameraProvider, { controller: camera },
+            React.createElement(GameLoopContext.Provider, { value: context }, game)),
           container, null, null
         );
       } catch (error) {
@@ -179,10 +183,6 @@ export function render(
         adapter.destroy();
         setCurrentAdapter(null);
         activeRoot = null;
-        if (typeof window !== 'undefined') {
-          if (previousRenderFlag === undefined) delete (window as any).__reactGameRender;
-          else (window as any).__reactGameRender = previousRenderFlag;
-        }
       }
     },
   };
