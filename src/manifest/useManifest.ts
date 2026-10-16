@@ -14,7 +14,8 @@ export interface ManifestState<TAssets = Record<string, string>> {
 }
 
 export interface Manifest {
-  textures: Record<string, string>; // key -> asset path
+  /** Asset URLs relative to the fetched manifest URL; / paths stay origin-relative. */
+  textures: Record<string, string>;
   metadata?: {
     version?: string;
     name?: string;
@@ -22,17 +23,17 @@ export interface Manifest {
   };
 }
 
-// Generic useManifest hook that can be typed based on the manifest
+// Relative manifest paths resolve against document.baseURI.
 export function useManifest<TAssets = Record<string, string>>(
   manifestPath: string
 ): ManifestState<TAssets> {
   const manager = useContext(ManifestContext);
   
   if (!manager) {
-    throw new Error('useManifest must be used within a Scene component');
+    throw new Error('useManifest must be used within a Scene or withManifestProvider');
   }
 
-  const [state, setState] = useState<ManifestState<TAssets>>(() => {
+  const readState = (): ManifestState<TAssets> => {
     const managerState = manager.getState(manifestPath);
     return managerState ? {
       ...managerState,
@@ -43,15 +44,17 @@ export function useManifest<TAssets = Record<string, string>>(
       error: null,
       progress: { loaded: 0, total: 0, percentage: 0 }
     };
-  });
+  };
+  const [snapshot, setSnapshot] = useState(() => ({ manager, manifestPath, state: readState() }));
 
   useEffect(() => {
     const unsubscribe = manager.subscribe(manifestPath, (managerState) => {
-      setState({
-        ...managerState,
-        assets: managerState.assets as TAssets
-      });
+      setSnapshot({ manager, manifestPath, state: {
+        ...managerState, assets: managerState.assets as TAssets
+      } });
     });
+    // A cached manifest does not emit another loading event on subscription.
+    setSnapshot({ manager, manifestPath, state: readState() });
     
     // Start loading the manifest if not already loaded
     manager.loadManifest(manifestPath);
@@ -59,5 +62,7 @@ export function useManifest<TAssets = Record<string, string>>(
     return unsubscribe;
   }, [manifestPath, manager]);
 
-  return state;
+  // Never expose the previous path's assets during the render before effects run.
+  return snapshot.manager === manager && snapshot.manifestPath === manifestPath
+    ? snapshot.state : readState();
 }

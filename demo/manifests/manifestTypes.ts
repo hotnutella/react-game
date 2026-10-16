@@ -1,46 +1,44 @@
-// Auto-generated from manifest files in demo/manifests
-// Do not edit manually - regenerated when manifests change
+// Auto-generated from JSON manifests. Do not edit manually.
 
-import { useManifest } from '../../src/manifest';
+import { useManifest as useManifestImpl } from 'react-game';
 
 export interface Level1ManifestAssets {
-  platform: string;
-  spike: string;
-  coin: string;
-  door: string;
-  key: string;
+  "coin": string;
+  "door": string;
+  "key": string;
+  "platform": string;
+  "spike": string;
 }
 
 export interface MyManifestAssets {
-  sample_icon: string;
-  hero: string;
-  enemy: string;
-  background: string;
-  door: string;
+  "background": string;
+  "door": string;
+  "enemy": string;
+  "hero": string;
+  "sample_icon": string;
 }
 
 export interface UiManifestAssets {
-  button_primary: string;
-  button_secondary: string;
-  menu_background: string;
-  close_icon: string;
+  "button_primary": string;
+  "button_secondary": string;
+  "close_icon": string;
+  "menu_background": string;
 }
 
-export function useLevel1Manifest() {
-  return useManifest<Level1ManifestAssets>('/manifests/level-1-manifest.json');
+export function useLevel1Manifest(manifestPath: string = "./manifests/level-1-manifest.json") {
+  return useManifestImpl<Level1ManifestAssets>(manifestPath);
 }
 
-export function useMyManifest() {
-  return useManifest<MyManifestAssets>('/manifests/my_manifest.json');
+export function useMyManifest(manifestPath: string = "./manifests/my_manifest.json") {
+  return useManifestImpl<MyManifestAssets>(manifestPath);
 }
 
-export function useUiManifest() {
-  return useManifest<UiManifestAssets>('/manifests/ui_manifest.json');
+export function useUiManifest(manifestPath: string = "./manifests/ui_manifest.json") {
+  return useManifestImpl<UiManifestAssets>(manifestPath);
 }
 
-// Export type map for easy access
 export type ManifestTypes = {
-  'level-1-manifest': Level1ManifestAssets;
-  'my_manifest': MyManifestAssets;
-  'ui_manifest': UiManifestAssets;
+  "level-1-manifest": Level1ManifestAssets;
+  "my_manifest": MyManifestAssets;
+  "ui_manifest": UiManifestAssets;
 };

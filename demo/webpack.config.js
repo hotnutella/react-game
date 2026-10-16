@@ -11,6 +11,7 @@ module.exports = {
   resolve: {
     extensions: ['.tsx', '.ts', '.js'],
     alias: {
+      'react-game': path.resolve(__dirname, '../src/index.ts'),
       '../dist': path.resolve(__dirname, '../dist'),
     },
   },

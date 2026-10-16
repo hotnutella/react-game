@@ -9,6 +9,8 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "moduleResolution": "node",
+    "baseUrl": ".",
+    "paths": { "react-game": ["../src/index"] },
     "jsx": "react-jsx",
     "allowSyntheticDefaultImports": true
   },

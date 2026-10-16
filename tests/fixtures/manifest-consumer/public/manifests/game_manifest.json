@@ -1,0 +1,9 @@
+{
+  "textures": {
+    "parcel": "../assets/parcel.svg"
+  },
+  "metadata": {
+    "name": "Portable manifest fixture",
+    "version": "1"
+  }
+}

@@ -6,6 +6,7 @@ export class ManifestManager {
   private manifests = new Map<string, ManifestState>();
   private subscribers = new Map<string, Set<StateUpdater>>();
   private loadingPromises = new Map<string, Promise<void>>();
+  private generation = 0;
 
   getState(manifestPath: string): ManifestState | null {
     return this.manifests.get(manifestPath) || null;
@@ -13,8 +14,8 @@ export class ManifestManager {
 
   // Resolve a texture key to its asset path from any loaded manifest
   resolveTextureKey(key: string): string | null {
-    for (const [manifestPath, state] of this.manifests) {
-      if (!state.loading && !state.error && state.assets[key]) {
+    for (const state of this.manifests.values()) {
+      if (!state.loading && !state.error && Object.prototype.hasOwnProperty.call(state.assets, key)) {
         return state.assets[key];
       }
     }
@@ -49,25 +50,31 @@ export class ManifestManager {
 
   async loadManifest(manifestPath: string): Promise<void> {
     // If already loaded or loading, return existing promise
-    if (this.manifests.has(manifestPath)) {
-      return;
-    }
-    
     if (this.loadingPromises.has(manifestPath)) {
       return this.loadingPromises.get(manifestPath);
     }
+    if (this.manifests.has(manifestPath)) {
+      return;
+    }
 
-    const loadingPromise = this.performLoad(manifestPath);
+    const loadingPromise = this.performLoad(manifestPath, this.generation);
     this.loadingPromises.set(manifestPath, loadingPromise);
     
     try {
       await loadingPromise;
     } finally {
-      this.loadingPromises.delete(manifestPath);
+      if (this.loadingPromises.get(manifestPath) === loadingPromise) {
+        this.loadingPromises.delete(manifestPath);
+      }
     }
   }
 
-  private async performLoad(manifestPath: string): Promise<void> {
+  private async performLoad(manifestPath: string, generation: number): Promise<void> {
+    const publish = (state: ManifestState) => {
+      if (generation !== this.generation) return;
+      this.manifests.set(manifestPath, state);
+      this.notifySubscribers(manifestPath, state);
+    };
     // Initialize loading state
     const initialState: ManifestState = {
       assets: {},
@@ -76,20 +83,37 @@ export class ManifestManager {
       progress: { loaded: 0, total: 0, percentage: 0 }
     };
     
-    this.manifests.set(manifestPath, initialState);
-    this.notifySubscribers(manifestPath, initialState);
+    publish(initialState);
 
     try {
       // Load manifest JSON
-      const response = await fetch(manifestPath);
+      // Relative manifest URLs follow the document (including its <base> URL).
+      // Relative textures follow the fetched manifest, including redirects.
+      if (typeof manifestPath !== 'string' || !manifestPath.trim()) {
+        throw new Error('Manifest path must be a nonempty URL string');
+      }
+      const manifestUrl = new URL(manifestPath,
+        typeof document === 'undefined' ? undefined : document.baseURI).href;
+      const response = await fetch(manifestUrl);
       if (!response.ok) {
         throw new Error(`Failed to load manifest: ${response.status} ${response.statusText}`);
       }
       
       const manifest: Manifest = await response.json();
+      if (generation !== this.generation) return;
+      if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)
+        || !manifest.textures || typeof manifest.textures !== 'object' || Array.isArray(manifest.textures)) {
+        throw new Error('Manifest textures must be an object of nonempty URL strings');
+      }
+      const assetBaseUrl = response.url || manifestUrl;
       
       // Get list of all textures to load
-      const textureEntries = Object.entries(manifest.textures || {});
+      const textureEntries = Object.entries(manifest.textures).map(([key, value]) => {
+        if (typeof value !== 'string' || !value.trim()) {
+          throw new Error(`Manifest texture ${JSON.stringify(key)} must be a nonempty URL string`);
+        }
+        return [key, new URL(value, assetBaseUrl).href] as const;
+      });
       const total = textureEntries.length;
       
       if (total === 0) {
@@ -101,12 +125,11 @@ export class ManifestManager {
           progress: { loaded: 0, total: 0, percentage: 100 }
         };
         
-        this.manifests.set(manifestPath, finalState);
-        this.notifySubscribers(manifestPath, finalState);
+        publish(finalState);
         return;
       }
 
-      const assets: Record<string, string> = {};
+      const assets: Record<string, string> = Object.create(null);
       let loaded = 0;
 
       // Update progress with initial state
@@ -116,14 +139,14 @@ export class ManifestManager {
         error: null,
         progress: { loaded: 0, total, percentage: 0 }
       };
-      this.manifests.set(manifestPath, progressState);
-      this.notifySubscribers(manifestPath, progressState);
+      publish(progressState);
 
       // Load all textures in parallel
       const loadPromises = textureEntries.map(async ([key, texturePath]) => {
         try {
           // Preload the image to ensure it's cached
           await this.preloadImage(texturePath);
+          if (generation !== this.generation) return;
           assets[key] = texturePath;
           
           loaded++;
@@ -137,10 +160,10 @@ export class ManifestManager {
             progress: { loaded, total, percentage }
           };
           
-          this.manifests.set(manifestPath, updatedState);
-          this.notifySubscribers(manifestPath, updatedState);
+          publish(updatedState);
           
         } catch (error) {
+          if (generation !== this.generation) return;
           console.warn(`Failed to load texture "${key}" from "${texturePath}":`, error);
           // Continue loading other assets even if one fails
           loaded++;
@@ -153,8 +176,7 @@ export class ManifestManager {
             progress: { loaded, total, percentage }
           };
           
-          this.manifests.set(manifestPath, updatedState);
-          this.notifySubscribers(manifestPath, updatedState);
+          publish(updatedState);
         }
       });
 
@@ -162,14 +184,13 @@ export class ManifestManager {
 
       // Final state - loading complete
       const finalState: ManifestState = {
-        assets,
+        assets: { ...assets },
         loading: false,
         error: null,
         progress: { loaded, total, percentage: 100 }
       };
       
-      this.manifests.set(manifestPath, finalState);
-      this.notifySubscribers(manifestPath, finalState);
+      publish(finalState);
 
     } catch (error) {
       const errorState: ManifestState = {
@@ -179,8 +200,7 @@ export class ManifestManager {
         progress: { loaded: 0, total: 0, percentage: 0 }
       };
       
-      this.manifests.set(manifestPath, errorState);
-      this.notifySubscribers(manifestPath, errorState);
+      publish(errorState);
     }
   }
 
@@ -195,6 +215,7 @@ export class ManifestManager {
 
   // Cleanup method for when manager is no longer needed
   cleanup(): void {
+    this.generation++;
     this.manifests.clear();
     this.subscribers.clear();
     this.loadingPromises.clear();
