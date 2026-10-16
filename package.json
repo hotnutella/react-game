@@ -4,7 +4,7 @@
   "description": "A React renderer for game development - React Native for games",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
-  "files": ["dist", "bin", "README.md", "LICENSE", "LICENSE-FAQ.md", "MANIFEST_GUIDE.md", "CAMERA_GUIDE.md"],
+  "files": ["dist", "bin", "project.js", "project.d.ts", "templates/starter", "README.md", "LICENSE", "LICENSE-FAQ.md", "MANIFEST_GUIDE.md", "CAMERA_GUIDE.md"],
   "bin": {
     "react-game": "./bin/react-game"
   },

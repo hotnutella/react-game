@@ -1,0 +1,211 @@
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { spawnSync } = require('node:child_process');
+const { createRequire } = require('node:module');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const packagePath = require.resolve(process.env.REACT_GAME_PACKAGE || '../dist');
+const packageRoot = path.resolve(path.dirname(packagePath), '..');
+const packageRequire = createRequire(packagePath);
+
+function run(command, args, options = {}) {
+  const result = spawnSync(command, args, { encoding: 'utf8', ...options });
+  assert.equal(result.status, 0, `${command} ${args.join(' ')}\n${result.stdout}\n${result.stderr}`);
+  return result.stdout;
+}
+
+function copyDependencies(modules) {
+  // Runtime resolution stays entirely inside the generated project. Only the
+  // compiler and bundler are borrowed from the test runner's toolchain.
+  for (const dependency of ['react', 'react-reconciler', 'scheduler', 'loose-envify', 'js-tokens']) {
+    fs.cpSync(path.dirname(packageRequire.resolve(dependency + '/package.json')),
+      path.join(modules, dependency), { recursive: true, dereference: true });
+  }
+  for (const dependency of ['@types/react', '@types/prop-types', 'csstype']) {
+    fs.cpSync(path.dirname(require.resolve(dependency + '/package.json')),
+      path.join(modules, dependency), { recursive: true, dereference: true });
+  }
+}
+
+class EventTarget {
+  listeners = new Map();
+  addEventListener(name, listener) {
+    if (!this.listeners.has(name)) this.listeners.set(name, new Set());
+    this.listeners.get(name).add(listener);
+  }
+  removeEventListener(name, listener) { this.listeners.get(name)?.delete(listener); }
+  dispatch(name, event) { for (const listener of [...(this.listeners.get(name) || [])]) listener(event); }
+  count() { return [...this.listeners.values()].reduce((count, listeners) => count + listeners.size, 0); }
+}
+
+function verifySampleInput(consumer) {
+  const consumerRequire = createRequire(path.join(consumer, 'package.json'));
+  const React = consumerRequire('react');
+  const { render, GameReconciler } = consumerRequire('react-game');
+  const ts = require('typescript');
+  const compiled = ts.transpileModule(fs.readFileSync(path.join(consumer, 'src/Game.tsx'), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX },
+  });
+  fs.mkdirSync(path.join(consumer, '.verification'));
+  fs.writeFileSync(path.join(consumer, '.verification/Game.cjs'), compiled.outputText);
+  const { SignalGarden } = consumerRequire('./.verification/Game.cjs');
+  assert.equal(typeof SignalGarden, 'function');
+  const previous = {
+    window: global.window, Image: global.Image,
+    requestAnimationFrame: global.requestAnimationFrame, cancelAnimationFrame: global.cancelAnimationFrame,
+  };
+  const frames = new Map();
+  let frameId = 0;
+  let time = 0;
+  global.window = new EventTarget();
+  global.Image = class { src = ''; onload = null; onerror = null; };
+  global.requestAnimationFrame = callback => { frames.set(++frameId, callback); return frameId; };
+  global.cancelAnimationFrame = id => frames.delete(id);
+  const canvas = new EventTarget();
+  canvas.width = 800;
+  canvas.height = 800;
+  canvas.style = {};
+  canvas.setPointerCapture = () => {};
+  canvas.releasePointerCapture = () => {};
+  canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: canvas.width, height: canvas.height });
+  const texts = [];
+  const stack = [];
+  const context = {
+    canvas, globalAlpha: 1,
+    save() { stack.push({ fillStyle: this.fillStyle, font: this.font, globalAlpha: this.globalAlpha }); },
+    restore() { Object.assign(this, stack.pop()); },
+    clearRect() {}, beginPath() {}, closePath() {}, arcTo() {}, moveTo() {}, rect() {}, clip() {},
+    rotate() {}, drawImage() {}, translate() {}, fillRect() {}, fill() {}, stroke() {},
+    fillText: (text, x, y) => texts.push({ text, x, y }),
+    measureText: text => ({ width: text.length * 7 }),
+  };
+  canvas.getContext = () => context;
+  let root;
+  const step = () => {
+    GameReconciler.flushPassiveEffects();
+    texts.length = 0;
+    const pending = [...frames.values()];
+    frames.clear();
+    time += 40;
+    pending.forEach(callback => callback(time));
+  };
+  const tap = label => {
+    const button = texts.find(item => item.text === label);
+    assert.ok(button, `Missing rendered button: ${label}`);
+    const event = { button: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: button.x, clientY: button.y };
+    canvas.dispatch('pointerdown', event);
+    canvas.dispatch('pointerup', event);
+    step();
+  };
+  const hasText = text => texts.some(item => item.text === text);
+  try {
+    root = render(React.createElement(SignalGarden, { width: 800, height: 800 }), canvas);
+    step();
+    assert.ok(hasText('0 / 6 LIT'));
+    tap('Start over');
+    assert.ok(hasText('0 / 6 LIT'), 'reset begins disabled');
+    for (let count = 1; count <= 6; count++) {
+      tap('Send a pulse');
+      assert.ok(hasText(`${count} / 6 LIT`), `pointer input should light beacon ${count}`);
+    }
+    tap('The garden is glowing');
+    assert.ok(hasText('6 / 6 LIT'), 'completed gardens cannot accumulate extra signals');
+    root.update(React.createElement(SignalGarden, { width: 390, height: 710 }));
+    step();
+    assert.ok(hasText('6 / 6 LIT'), 'responsive rerenders preserve the round');
+    tap('Start over');
+    assert.ok(hasText('0 / 6 LIT'));
+    tap('Send a pulse');
+    assert.ok(hasText('1 / 6 LIT'), 'a new round accepts input');
+    root.unmount();
+    assert.equal(canvas.count(), 0);
+    assert.equal(global.window.count(), 0);
+    assert.equal(frames.size, 0);
+  } finally {
+    root?.unmount();
+    GameReconciler.flushPassiveEffects();
+    Object.assign(global, previous);
+  }
+}
+
+test('the packed public CLI creates a portable typed starter with working Canvas input and state', { timeout: 60000 }, t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'react-game-starter-package-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const packed = JSON.parse(run('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', directory], {
+    cwd: packageRoot,
+    env: { ...process.env, npm_config_cache: path.join(directory, 'npm-cache'), npm_config_offline: 'true' },
+  }));
+  const archive = path.join(directory, packed[0].filename);
+  const inventory = packed[0].files.map(file => file.path);
+  for (const required of ['project.js', 'project.d.ts', 'dist/project/index.js', 'dist/project/index.d.ts',
+    'templates/starter/src/Game.tsx', 'templates/starter/src/main.tsx', 'templates/starter/webpack.config.cjs']) {
+    assert.ok(inventory.includes(required), `Missing packed public file: ${required}`);
+  }
+  assert.ok(inventory.every(file => !file.startsWith('src/') && !file.startsWith('.local-plans/')));
+  run('tar', ['-xzf', archive, '-C', directory]);
+  const creator = path.join(directory, 'package');
+  const consumer = path.join(directory, 'sample-game');
+  const output = run(process.execPath, [path.join(creator, 'bin/react-game'), 'create', consumer,
+    '--engine-package', archive]);
+  assert.match(output, /npm install/);
+  const { readProjectConfig } = require(path.join(creator, 'project'));
+  const config = readProjectConfig(consumer);
+  assert.equal(config.id, 'sample-game');
+  const manifest = JSON.parse(fs.readFileSync(path.join(consumer, 'package.json'), 'utf8'));
+  assert.equal(manifest.dependencies['react-game'], 'file:vendor/react-game.tgz');
+  assert.deepEqual(fs.readFileSync(path.join(consumer, 'vendor/react-game.tgz')), fs.readFileSync(archive));
+  assert.equal(fs.existsSync(path.join(consumer, 'node_modules')), false);
+  for (const name of ['dev', 'check', 'build', 'preview']) assert.equal(typeof manifest.scripts[name], 'string');
+
+  const modules = path.join(consumer, 'node_modules');
+  fs.mkdirSync(modules);
+  fs.cpSync(creator, path.join(modules, 'react-game'), { recursive: true });
+  copyDependencies(modules);
+  assert.equal(fs.existsSync(path.join(modules, 'react-game/src')), false);
+  assert.equal(fs.lstatSync(path.join(modules, 'react-game')).isSymbolicLink(), false);
+  run(process.execPath, [require.resolve('typescript/bin/tsc'), '--noEmit', '-p', consumer], { cwd: consumer });
+
+  fs.writeFileSync(path.join(consumer, 'project-api.ts'), `
+import { createProject, readProjectConfig, validateProjectConfig, PROJECT_CONFIG_FILE } from 'react-game/project';
+const result = createProject({ directory: './other-game', id: 'other-game', enginePackage: './engine.tgz' });
+const filename: string = PROJECT_CONFIG_FILE;
+const entry: string = result.config.paths.entry;
+const files: string[] = result.files;
+const validated = validateProjectConfig(readProjectConfig('.'));
+const argumentsList: string[] = validated.operations.build.args;
+// @ts-expect-error Directory must be a path string.
+createProject({ directory: 123 });
+// @ts-expect-error Unsupported operation names must not silently become any.
+validated.operations.deploy.command;
+// @ts-expect-error The project entry has a declared string type.
+const invalidEntry: number = result.config.paths.entry;
+`);
+  run(process.execPath, [require.resolve('typescript/bin/tsc'), '--noEmit', '--strict', '--skipLibCheck',
+    '--moduleResolution', 'node', '--target', 'ES2020', '--types', 'react', 'project-api.ts'], { cwd: consumer });
+
+  fs.writeFileSync(path.join(consumer, 'verification-webpack.config.cjs'), `
+const config = require('./webpack.config.cjs');
+config.resolve.modules = [${JSON.stringify(modules)}];
+config.resolveLoader = { modules: [${JSON.stringify(path.dirname(path.dirname(require.resolve('ts-loader/package.json'))))}] };
+config.stats = 'errors-warnings';
+module.exports = config;
+`);
+  run(process.execPath, [require.resolve('webpack-cli/bin/cli.js'), '--config',
+    path.join(consumer, 'verification-webpack.config.cjs'), '--mode', 'production'], {
+    cwd: consumer,
+    env: { ...process.env, NODE_PATH: path.dirname(path.dirname(require.resolve('webpack/package.json'))) },
+  });
+  const outputDirectory = path.join(consumer, config.paths.output);
+  const html = fs.readFileSync(path.join(outputDirectory, 'index.html'), 'utf8');
+  const bundle = fs.readdirSync(outputDirectory).find(file => /^game\..*\.js$/.test(file));
+  assert.ok(bundle && fs.statSync(path.join(outputDirectory, bundle)).size > 0);
+  assert.ok(html.includes(bundle));
+  assert.doesNotMatch(html, /src=["']\//, 'the emitted bundle URL must support subdirectory hosting');
+  for (const asset of ['garden.svg', 'flower.svg']) {
+    assert.deepEqual(fs.readFileSync(path.join(outputDirectory, 'assets', asset)),
+      fs.readFileSync(path.join(consumer, config.paths.assets, 'assets', asset)));
+  }
+  verifySampleInput(consumer);
+});

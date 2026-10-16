@@ -2,11 +2,17 @@
 
 import * as path from 'path';
 import * as fs from 'fs';
+import { createProject, CreateProjectOptions } from '../project';
 
 const { generateConsolidatedTypes, parseManifestArgs } = require('./generate-consolidated-types');
 const { watchManifestsFolder } = require('./watch-manifests');
 
 const commands = {
+  'create': {
+    description: 'Create an original Canvas starter in a new or empty directory',
+    usage: 'react-game create <directory> [--id <project-id>] [--engine-package <local.tgz>]',
+    example: 'react-game create signal-garden --engine-package ./react-game-0.1.0.tgz'
+  },
   'generate-types': {
     description: 'Generate TypeScript types from manifest files',
     usage: 'react-game generate-types <manifests-dir> [--base-path <URL prefix>]',
@@ -25,7 +31,7 @@ const commands = {
 };
 
 function showHelp() {
-  console.log('ReactGame CLI - Manifest Management Tools\n');
+  console.log('ReactGame CLI - Project and Manifest Tools\n');
   console.log('Available commands:\n');
   Object.entries(commands).forEach(([command, info]) => {
     console.log(`  ${command.padEnd(16)} ${info.description}`);
@@ -34,6 +40,35 @@ function showHelp() {
   });
   console.log('--base-path defaults to ./manifests/ and controls generated hook URLs.');
   console.log('Relative texture URLs resolve from the manifest URL.');
+}
+
+function createStarter(args: string[]) {
+  if (args.length === 1 && ['--help', '-h'].includes(args[0])) {
+    console.log(commands.create.usage);
+    return;
+  }
+  if (!args[0] || args[0].startsWith('-')) throw new Error('Project directory required');
+  const options: CreateProjectOptions = { directory: args[0] };
+  const seen = new Set<string>();
+  for (let index = 1; index < args.length; index += 2) {
+    const flag = args[index];
+    if (!['--id', '--engine-package'].includes(flag)) throw new Error(`Unknown create option: ${flag}`);
+    if (seen.has(flag)) throw new Error(`Duplicate create option: ${flag}`);
+    const value = args[index + 1];
+    if (!value || value.startsWith('--')) throw new Error(`Value required for ${flag}`);
+    seen.add(flag);
+    if (flag === '--id') options.id = value;
+    else options.enginePackage = value;
+  }
+  const result = createProject(options);
+  console.log(`Created ${result.config.id} in ${result.directory}`);
+  console.log(`Project contract: ${result.configPath}`);
+  console.log('From that directory, run:');
+  console.log('  npm install');
+  console.log('  npm run dev');
+  console.log('  npm run build');
+  console.log('  npm run preview');
+  console.log('Send a pulse to light the garden; reset to play again.');
 }
 
 function initManifests(manifestsDir: string, basePath: string) {
@@ -76,6 +111,10 @@ function main() {
   }
 
   try {
+    if (command === 'create') {
+      createStarter(args);
+      return;
+    }
     const { manifestsDir, basePath } = parseManifestArgs(args, command === 'init-manifests' ? 'src/manifests' : undefined);
     switch (command) {
       case 'generate-types':
