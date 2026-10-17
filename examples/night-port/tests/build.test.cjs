@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { createBuildIdentity, BuildIdentityPlugin } = require('../scripts/build-identity.cjs');
+const { createBuildIdentity, BuildIdentityPlugin } = require('react-game/project');
 
 test('application uses the packed public library, with one React installation', () => {
   const entry = require.resolve('react-game');
@@ -51,9 +51,13 @@ test('content identity detects dirty source, assets, lockfile and installed engi
   fs.mkdirSync(path.join(root, 'scripts'));
   fs.mkdirSync(path.join(engine, 'dist'), { recursive: true });
   for (const filename of ['package.json', 'package-lock.json', 'tsconfig.json', 'webpack.config.cjs',
-    'index.html', 'scripts/build-identity.cjs', 'src/main.ts', 'src/assets/texture.svg']) {
+    'index.html', 'scripts/preview.cjs', 'src/main.ts', 'src/assets/texture.svg']) {
     fs.writeFileSync(path.join(root, filename), filename === 'package.json' ? '{"version":"1.0.0"}' : filename);
   }
+  const config = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../react-game.config.json'), 'utf8'));
+  config.paths.entry = 'src/main.' + (root.includes('watch-id-') ? 'js' : 'ts');
+  fs.mkdirSync(path.join(root, 'src/assets'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'react-game.config.json'), JSON.stringify(config));
   fs.writeFileSync(path.join(engine, 'package.json'), '{"version":"0.1.0"}');
   fs.writeFileSync(path.join(engine, 'dist/index.js'), 'engine-old');
   const identity = () => createBuildIdentity(root, 'production', engine).info.buildId;
@@ -85,9 +89,13 @@ test('watch rebuild refreshes embedded identity when unimported content or insta
   fs.mkdirSync(path.join(root, 'scripts'));
   fs.mkdirSync(path.join(engine, 'dist'), { recursive: true });
   for (const filename of ['package.json', 'package-lock.json', 'tsconfig.json', 'webpack.config.cjs',
-    'index.html', 'scripts/build-identity.cjs']) {
+    'index.html', 'scripts/preview.cjs']) {
     fs.writeFileSync(path.join(root, filename), filename === 'package.json' ? '{"version":"1.0.0"}' : filename);
   }
+  const config = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../react-game.config.json'), 'utf8'));
+  config.paths.entry = 'src/main.' + (root.includes('watch-id-') ? 'js' : 'ts');
+  fs.mkdirSync(path.join(root, 'src/assets'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'react-game.config.json'), JSON.stringify(config));
   fs.writeFileSync(path.join(engine, 'package.json'), '{"version":"0.1.0"}');
   fs.writeFileSync(path.join(engine, 'dist/index.js'), 'engine-old');
   fs.writeFileSync(path.join(root, 'src/main.js'), 'console.log(__REACT_GAME_BUILD_ID__);');

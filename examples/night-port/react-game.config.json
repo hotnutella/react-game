@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "night-port",
+  "engine": { "package": "react-game", "version": "0.1.0" },
+  "paths": { "entry": "src/main.tsx", "assets": "src/assets", "output": "dist" },
+  "operations": {
+    "dev": { "command": "webpack", "args": ["serve", "--config", "webpack.config.cjs", "--mode", "development"] },
+    "check": { "command": "tsc", "args": ["--noEmit"] },
+    "build": { "command": "webpack", "args": ["--config", "webpack.config.cjs", "--mode", "production"] },
+    "preview": { "command": "node", "args": ["scripts/preview.cjs"] }
+  }
+}

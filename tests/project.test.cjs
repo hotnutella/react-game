@@ -77,7 +77,7 @@ test('config validation reports version, engine compatibility, ID and unknown-fi
 
 test('project paths cannot escape the project or let output replace source or assets', () => {
   for (const field of ['entry', 'assets', 'output']) {
-    for (const unsafe of ['', '.', '..', '../escape', '/absolute', 'C:\\escape', 'src/../escape', 'src\\escape', 'NODE_MODULES/cache', '.GIT/objects']) {
+    for (const unsafe of ['', '.', '..', '../escape', '/absolute', 'C:\\escape', 'src/../escape', 'src\\escape', 'NODE_MODULES/cache', '.GIT/objects', '.react-game/output']) {
       const value = config();
       value.paths[field] = unsafe;
       assert.throws(() => validateProjectConfig(value), /paths|entry|assets|output/i, `${field}: ${unsafe}`);

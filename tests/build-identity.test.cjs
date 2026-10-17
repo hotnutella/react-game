@@ -1,0 +1,112 @@
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const packagePath = require.resolve(process.env.REACT_GAME_PACKAGE || '../dist');
+const packageRoot = path.resolve(path.dirname(packagePath), '..');
+const { createBuildIdentity, BuildIdentityPlugin } = require(path.join(packageRoot, 'project'));
+const version = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8')).version;
+
+function fixture(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'react-game-identity-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const dir of ['src', 'public/assets', 'scripts', 'node_modules/react-game/dist']) fs.mkdirSync(path.join(root, dir), { recursive: true });
+  fs.writeFileSync(path.join(root, 'package.json'), '{"version":"1.0.0"}');
+  fs.writeFileSync(path.join(root, 'package-lock.json'), '{}');
+  fs.writeFileSync(path.join(root, 'src/main.js'), 'console.log(__REACT_GAME_BUILD_ID__);');
+  fs.writeFileSync(path.join(root, 'src/content.json'), '{"color":"blue"}');
+  fs.writeFileSync(path.join(root, 'public/assets/garden.svg'), '<svg/>');
+  fs.writeFileSync(path.join(root, 'scripts/preview.cjs'), '// preview');
+  fs.writeFileSync(path.join(root, 'webpack.config.cjs'), '// webpack');
+  fs.writeFileSync(path.join(root, 'tsconfig.json'), '{}');
+  fs.writeFileSync(path.join(root, 'index.html'), '<html></html>');
+  fs.writeFileSync(path.join(root, 'node_modules/react-game/package.json'), JSON.stringify({ name: 'react-game', version }));
+  fs.writeFileSync(path.join(root, 'node_modules/react-game/dist/index.js'), '// engine');
+  fs.writeFileSync(path.join(root, 'react-game.config.json'), JSON.stringify({
+    schemaVersion: 1, id: 'identity-game', engine: { package: 'react-game', version },
+    paths: { entry: 'src/main.js', assets: 'public', output: 'dist' },
+    operations: Object.fromEntries(['dev', 'check', 'build', 'preview'].map(name => [name, { command: 'node', args: [] }])),
+  }));
+  return root;
+}
+
+test('public identity follows content inputs and installed engine, independent of checkout paths and metadata', t => {
+  const root = fixture(t);
+  const baseline = createBuildIdentity(root).info;
+  assert.equal(baseline.projectId, 'identity-game');
+  assert.equal(baseline.mode, 'production');
+  assert.match(baseline.buildId, /^sha256-[a-f0-9]{64}$/);
+  for (const filename of ['src/main.js', 'src/content.json', 'public/assets/garden.svg', 'scripts/preview.cjs',
+    'webpack.config.cjs', 'tsconfig.json', 'package.json', 'package-lock.json', 'index.html', 'react-game.config.json',
+    'node_modules/react-game/dist/index.js']) {
+    const absolute = path.join(root, filename);
+    const before = fs.readFileSync(absolute);
+    fs.appendFileSync(absolute, '\n ');
+    assert.notEqual(createBuildIdentity(root).info.buildId, baseline.buildId, filename);
+    fs.writeFileSync(absolute, before);
+    fs.utimesSync(absolute, new Date(), new Date());
+    assert.deepEqual(createBuildIdentity(root).info, baseline);
+  }
+  for (const dir of ['dist', '.react-game', '.local-plans', 'tests']) {
+    fs.mkdirSync(path.join(root, dir));
+    fs.writeFileSync(path.join(root, dir, 'result.json'), '{"unrelated":true}');
+  }
+  fs.writeFileSync(path.join(root, 'README.md'), 'Working notes');
+  assert.deepEqual(createBuildIdentity(root).info, baseline);
+  const copy = root + '-copy';
+  t.after(() => fs.rmSync(copy, { recursive: true, force: true }));
+  fs.cpSync(root, copy, { recursive: true });
+  assert.deepEqual(createBuildIdentity(copy).info, baseline);
+  assert.notEqual(createBuildIdentity(root, 'development').info.buildId, baseline.buildId);
+  fs.writeFileSync(path.join(root, 'src/new.js'), 'new source');
+  assert.notEqual(createBuildIdentity(root).info.buildId, baseline.buildId);
+  fs.unlinkSync(path.join(root, 'src/new.js'));
+  fs.symlinkSync(path.join(root, 'index.html'), path.join(root, 'src/linked.html'));
+  assert.throws(() => createBuildIdentity(root), /symbolic links/);
+});
+
+test('watch rebuilds refresh runtime identity and remove successful metadata after errors', { timeout: 20000 }, async t => {
+  const root = fixture(t);
+  const webpack = require('webpack');
+  const compiler = webpack({
+    context: root, mode: 'development', devtool: false, entry: './src/main.js',
+    output: { path: path.join(root, 'dist'), filename: 'game.js' }, plugins: [new BuildIdentityPlugin()],
+  });
+  let watcher;
+  let timeout;
+  let step = 0;
+  const ids = new Set();
+  try {
+    await new Promise((resolve, reject) => {
+      timeout = setTimeout(() => reject(new Error(`Timed out at watch step ${step}`)), 15000);
+      watcher = compiler.watch({ aggregateTimeout: 10, poll: 50 }, (error, stats) => {
+        try {
+          assert.ifError(error);
+          if (step === 3) {
+            assert.ok(stats.hasErrors());
+            assert.equal(fs.existsSync(path.join(root, 'dist/build-info.json')), false, 'Failed builds cannot retain success metadata.');
+            step++;
+            fs.writeFileSync(path.join(root, 'src/main.js'), 'console.log("repaired", __REACT_GAME_BUILD_ID__);');
+            return;
+          }
+          assert.equal(stats.hasErrors(), false, stats.toString({ all: false, errors: true }));
+          const info = JSON.parse(fs.readFileSync(path.join(root, 'dist/build-info.json'), 'utf8'));
+          assert.deepEqual(info, createBuildIdentity(root, 'development').info);
+          assert.ok(fs.readFileSync(path.join(root, 'dist/game.js'), 'utf8').includes(info.buildId));
+          assert.equal(ids.has(info.buildId), false);
+          ids.add(info.buildId);
+          step++;
+          if (step === 1) fs.writeFileSync(path.join(root, 'src/content.json'), '{"color":"red"}');
+          else if (step === 2) fs.writeFileSync(path.join(root, 'node_modules/react-game/dist/index.js'), '// engine updated');
+          else if (step === 3) fs.writeFileSync(path.join(root, 'src/main.js'), 'syntax error !!!');
+          else resolve();
+        } catch (failure) { reject(failure); }
+      });
+    });
+  } finally {
+    clearTimeout(timeout);
+    if (watcher) await new Promise(resolve => watcher.close(resolve));
+    await new Promise(resolve => compiler.close(resolve));
+  }
+});

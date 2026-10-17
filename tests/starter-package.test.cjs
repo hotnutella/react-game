@@ -168,13 +168,27 @@ test('the packed public CLI creates a portable typed starter with working Canvas
   run(process.execPath, [require.resolve('typescript/bin/tsc'), '--noEmit', '-p', consumer], { cwd: consumer });
 
   fs.writeFileSync(path.join(consumer, 'project-api.ts'), `
-import { createProject, readProjectConfig, validateProjectConfig, PROJECT_CONFIG_FILE } from 'react-game/project';
+import { createProject, readProjectConfig, validateProjectConfig, PROJECT_CONFIG_FILE,
+  runProjectOperation, startProjectOperation, createBuildIdentity, BuildIdentityPlugin } from 'react-game/project';
 const result = createProject({ directory: './other-game', id: 'other-game', enginePackage: './engine.tgz' });
 const filename: string = PROJECT_CONFIG_FILE;
 const entry: string = result.config.paths.entry;
 const files: string[] = result.files;
 const validated = validateProjectConfig(readProjectConfig('.'));
 const argumentsList: string[] = validated.operations.build.args;
+const completed = runProjectOperation('.', 'build').then(result => {
+  const build: string | null = result.buildId;
+  const exit: number | null = result.exitCode;
+});
+const running = startProjectOperation('.', 'preview');
+running.ready.then(result => result.status);
+running.stop();
+const identity: string = createBuildIdentity('.').info.buildId;
+new BuildIdentityPlugin();
+// @ts-expect-error Deployment is not a supported build operation.
+runProjectOperation('.', 'deploy');
+// @ts-expect-error Build is finite and does not create a long-running handle.
+startProjectOperation('.', 'build');
 // @ts-expect-error Directory must be a path string.
 createProject({ directory: 123 });
 // @ts-expect-error Unsupported operation names must not silently become any.

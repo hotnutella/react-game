@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const HtmlWebpackPlugin = require('html-webpack-plugin');
-const { readProjectConfig } = require('react-game/project');
+const { readProjectConfig, BuildIdentityPlugin } = require('react-game/project');
 const config = readProjectConfig(__dirname);
 
 const entry = path.resolve(__dirname, config.paths.entry);
@@ -43,13 +43,19 @@ module.exports = {
   module: {
     rules: [{ test: /\.tsx?$/, use: { loader: 'ts-loader', options: { compilerOptions: { noEmit: false } } }, exclude: /node_modules/ }],
   },
-  plugins: [new StaticAssetsPlugin(), new HtmlWebpackPlugin({ template: './index.html' })],
+  plugins: [new BuildIdentityPlugin(), new StaticAssetsPlugin(), new HtmlWebpackPlugin({ template: './index.html' })],
   devServer: {
     host: '127.0.0.1',
-    port: 3000,
+    port: Number(process.env.PORT || 3000),
     static: false,
     hot: false,
     liveReload: true,
     client: { logging: 'warn' },
+    onListening(server) {
+      const address = server.server.address();
+      if (process.connected && process.send) {
+        process.send({ type: 'react-game:ready', url: `http://127.0.0.1:${address.port}` }, () => {});
+      }
+    },
   },
 };

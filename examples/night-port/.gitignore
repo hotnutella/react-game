@@ -1,1 +1,4 @@
 vendor/*.tgz
+
+# Local project operation state
+.react-game/

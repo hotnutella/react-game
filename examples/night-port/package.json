@@ -4,11 +4,11 @@
   "private": true,
   "description": "Standalone ReactGame pilot: Night Port",
   "scripts": {
-    "dev": "webpack serve --mode development",
-    "check": "tsc --noEmit",
-    "build": "npm run check && webpack --mode production",
+    "dev": "react-game dev",
+    "check": "react-game check",
+    "build": "react-game build",
     "test": "npm run build && node --test tests/*.test.cjs",
-    "preview": "node scripts/preview.cjs"
+    "preview": "react-game preview"
   },
   "dependencies": {
     "react": "18.3.1",

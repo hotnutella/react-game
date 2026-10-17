@@ -58,8 +58,8 @@ function projectId(value: unknown): asserts value is string {
 function relativePath(value: unknown, field: string): asserts value is string {
   if (typeof value !== 'string' || !value || /[\\:\x00-\x1f\x7f]/.test(value) || value.startsWith('/') ||
     value.split('/').some(part => !part || part === '.' || part === '..') ||
-    value.split('/').some(part => ['node_modules', '.git'].includes(part.toLowerCase()) || /[. ]$/.test(part))) {
-    throw new Error(`${field} must be a normalized relative path inside the project (no '.', '..', backslashes, node_modules or .git)`);
+    value.split('/').some(part => ['node_modules', '.git', '.react-game'].includes(part.toLowerCase()) || /[. ]$/.test(part))) {
+    throw new Error(`${field} must be a normalized relative path inside the project (no '.', '..', backslashes, node_modules, .git or .react-game)`);
   }
 }
 
@@ -228,10 +228,10 @@ export function createProject(options: CreateProjectOptions): CreateProjectResul
   files.set('package.json', json({
     name: id, version: '0.1.0', private: true,
     scripts: {
-      dev: 'webpack serve --config webpack.config.cjs --mode development',
-      check: 'tsc --noEmit',
-      build: 'npm run check && webpack --config webpack.config.cjs --mode production',
-      preview: 'node scripts/preview.cjs',
+      dev: 'react-game dev',
+      check: 'react-game check',
+      build: 'react-game build',
+      preview: 'react-game preview',
     },
     dependencies: { react: '18.3.1', 'react-game': options.enginePackage ? 'file:vendor/react-game.tgz' : engineVersion },
     devDependencies: {
@@ -283,3 +283,7 @@ export function createProject(options: CreateProjectOptions): CreateProjectResul
   }
   return { directory, configPath: path.join(directory, PROJECT_CONFIG_FILE), files: [...files.keys()].sort(), config };
 }
+
+export * from './build';
+export * from './operations';
+export * from './preview';

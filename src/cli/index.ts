@@ -2,12 +2,20 @@
 
 import * as path from 'path';
 import * as fs from 'fs';
-import { createProject, CreateProjectOptions } from '../project';
+import {
+  createProject, CreateProjectOptions, runProjectOperation, startProjectOperation,
+  ProjectOperationResult,
+} from '../project';
 
 const { generateConsolidatedTypes, parseManifestArgs } = require('./generate-consolidated-types');
 const { watchManifestsFolder } = require('./watch-manifests');
 
-const commands = {
+const commands: Record<string, { description: string; usage: string; example: string }> = {
+  ...Object.fromEntries(['dev', 'check', 'build', 'preview'].map(name => [name, {
+    description: `Run the configured project ${name} operation`,
+    usage: `react-game ${name} [directory] [--json]${['dev', 'preview'].includes(name) ? ' [--port <0-65535>]' : ''}`,
+    example: `react-game ${name} . --json`,
+  }])),
   'create': {
     description: 'Create an original Canvas starter in a new or empty directory',
     usage: 'react-game create <directory> [--id <project-id>] [--engine-package <local.tgz>]',
@@ -29,6 +37,81 @@ const commands = {
     example: 'react-game init-manifests public/manifests'
   }
 };
+
+async function projectOperation(command: 'dev' | 'check' | 'build' | 'preview', args: string[]) {
+  if (args.length === 1 && ['--help', '-h'].includes(args[0])) {
+    console.log(commands[command].usage);
+    return;
+  }
+  let directory = '.';
+  let positional = false;
+  let json = false;
+  let port: string | undefined;
+  for (let index = 0; index < args.length; index++) {
+    const argument = args[index];
+    if (argument === '--json') {
+      if (json) throw new Error('Duplicate --json option');
+      json = true;
+    } else if (argument === '--port') {
+      if (!['dev', 'preview'].includes(command)) throw new Error('--port is only supported for dev and preview');
+      if (port !== undefined) throw new Error('Duplicate --port option');
+      const value = args[++index];
+      if (!value || !/^\d+$/.test(value) || Number(value) > 65535) throw new Error('--port must be an integer between 0 and 65535');
+      port = String(Number(value));
+    } else if (argument.startsWith('-')) {
+      throw new Error(`Unknown ${command} option: ${argument}`);
+    } else {
+      if (positional || !argument) throw new Error('Only one project directory is allowed');
+      positional = true;
+      directory = argument;
+    }
+  }
+  const report = (result: ProjectOperationResult) => {
+    if (json) console.log(JSON.stringify(result));
+    else {
+      const identity = result.buildId ? ` (${result.buildId})` : '';
+      console.log(`${result.operation}: ${result.status}${identity}${result.url ? ` ${result.url}` : ''}`);
+      if (result.error) console.error(result.error);
+    }
+  };
+  const failureCode = (value: number | null) => value !== null && value > 0 && value <= 255 ? value : 1;
+  const options = {
+    env: port === undefined ? undefined : { PORT: port },
+    onStatus: report,
+    onOutput: (chunk: string, stream: 'stdout' | 'stderr') => {
+      (json || stream === 'stderr' ? process.stderr : process.stdout).write(chunk);
+    },
+  };
+  if (command === 'check' || command === 'build') {
+    const controller = new AbortController();
+    let signalCode: number | undefined;
+    const interrupt = () => { signalCode ??= 130; controller.abort(); };
+    const terminate = () => { signalCode ??= 143; controller.abort(); };
+    process.once('SIGINT', interrupt);
+    process.once('SIGTERM', terminate);
+    try {
+      const result = await runProjectOperation(directory, command, { ...options, signal: controller.signal });
+      process.exitCode = signalCode ?? (result.status === 'succeeded' ? 0 : failureCode(result.exitCode));
+    } finally {
+      process.removeListener('SIGINT', interrupt);
+      process.removeListener('SIGTERM', terminate);
+    }
+    return;
+  }
+  const handle = startProjectOperation(directory, command, options);
+  let signalCode: number | undefined;
+  const interrupt = () => { signalCode ??= 130; void handle.stop(); };
+  const terminate = () => { signalCode ??= 143; void handle.stop(); };
+  process.once('SIGINT', interrupt);
+  process.once('SIGTERM', terminate);
+  try {
+    const result = await handle.result;
+    process.exitCode = signalCode ?? (result.status === 'stopped' ? 0 : failureCode(result.exitCode));
+  } finally {
+    process.removeListener('SIGINT', interrupt);
+    process.removeListener('SIGTERM', terminate);
+  }
+}
 
 function showHelp() {
   console.log('ReactGame CLI - Project and Manifest Tools\n');
@@ -97,7 +180,7 @@ function initManifests(manifestsDir: string, basePath: string) {
   console.log('Each generated hook also accepts an explicit manifest URL.');
 }
 
-function main() {
+async function main() {
   const [,, command, ...args] = process.argv;
   if (!command || command === 'help' || command === '--help' || command === '-h') {
     showHelp();
@@ -111,6 +194,10 @@ function main() {
   }
 
   try {
+    if (command === 'dev' || command === 'check' || command === 'build' || command === 'preview') {
+      await projectOperation(command, args);
+      return;
+    }
     if (command === 'create') {
       createStarter(args);
       return;
