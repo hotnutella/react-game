@@ -22,9 +22,12 @@ export type { DiagnosticObjectInput, DiagnosticObjectDetails, DiagnosticObjectSn
   DiagnosticObjectRegistration, DiagnosticObjectResult, DiagnosticObjectReference,
   DiagnosticObjectSelection, DiagnosticObjectRegistrationResult, DiagnosticObjectFailureReason,
   DiagnosticObjectSource } from './diagnostics';
+export type { DiagnosticPerformanceOptions, DiagnosticFrameSample, DiagnosticTimingStats,
+  DiagnosticResourceCounts, DiagnosticPerformanceSnapshot } from './diagnostics';
 
 // Adapters
 export { CanvasAdapter } from './adapters/CanvasAdapter';
+export type { CanvasDiagnosticCounts } from './adapters/CanvasAdapter';
 export type { RenderAdapter } from './adapters';
 
 // Reconciler (for advanced usage)
@@ -140,12 +143,27 @@ export function render(
   }
 
   const callbacks = new Set<UpdateCallback>();
+  const performanceRecorder = diagnostics?.performance;
+  let lastMeasuredFrameTime: number | null = null;
   let deltaTime = 0;
   let animationFrame: number | null = null;
   let mounted = true;
   let lastTime: number | null = null;
   let lastFrameTime = 0;
   const frameInterval = 1000 / 30;
+  performanceRecorder?.setResourceProvider(() => ({
+    ...adapter.getDiagnosticCounts(),
+    updateCallbacks: callbacks.size,
+    cameraListeners: camera.getSubscriberCount(),
+    animationFramePending: animationFrame === null ? 0 : 1,
+  }));
+  const measureTime = (): number | null => {
+    try {
+      const value = globalThis.performance.now();
+      if (!Number.isFinite(value)) throw new Error('Performance clock returned a nonfinite time');
+      return value;
+    } catch (error) { diagnostics?.recordError('performance', error); return null; }
+  };
 
   const context = {
     addUpdateCallback(callback: UpdateCallback) {
@@ -222,6 +240,9 @@ export function render(
       deltaTime = lastTime === null ? 0 : (currentTime - lastTime) / 1000;
       lastTime = currentTime;
       lastFrameTime = currentTime;
+      const updateStartedAt = performanceRecorder ? measureTime() : null;
+      const measuredInterval = updateStartedAt === null || lastMeasuredFrameTime === null ? null : updateStartedAt - lastMeasuredFrameTime;
+      if (performanceRecorder) lastMeasuredFrameTime = updateStartedAt;
       callbacks.forEach(callback => {
         try { callback(deltaTime); }
         catch (error) {
@@ -230,6 +251,7 @@ export function render(
         }
       });
       if (!mounted) return;
+      const renderStartedAt = performanceRecorder ? measureTime() : null;
       try { adapter.render(); }
       catch (error) {
         diagnostics?.recordError('render', error);
@@ -237,6 +259,15 @@ export function render(
         console.error('Error in render:', error);
         root.unmount();
         return;
+      }
+      if (performanceRecorder && updateStartedAt !== null && renderStartedAt !== null) {
+        const renderEndedAt = measureTime();
+        if (renderEndedAt !== null) {
+          try {
+            performanceRecorder.recordFrame({ frameIntervalMs: measuredInterval,
+              updateMs: renderStartedAt - updateStartedAt, renderMs: renderEndedAt - renderStartedAt });
+          } catch (error) { diagnostics?.recordError('performance', error); }
+        }
       }
     }
     if (mounted) animationFrame = requestAnimationFrame(gameLoop);

@@ -102,11 +102,15 @@ function verifySampleInput(consumer) {
   const hasText = text => texts.some(item => item.text === text);
   try {
     root = render(React.createElement(SignalGarden, { width: 800, height: 800 }), canvas, {
-      diagnostics: { projectId: 'sample-game', buildId: 'package-build', target: global.window },
+      diagnostics: { projectId: 'sample-game', buildId: 'package-build', target: global.window, performance: { sampleCapacity: 5 } },
     });
     step();
     assert.ok(hasText('0 / 6 LIT'));
     assert.equal(root.diagnostics.snapshot().game.litFlowers, 0);
+    const initialPerformance = root.diagnostics.snapshot().performance;
+    assert.equal(initialPerformance.totalFrames, 1);
+    assert.equal(initialPerformance.sampleCapacity, 5);
+    assert.ok(initialPerformance.counts.nativeObjects > 0);
     const control = root.diagnostics.snapshot().objects.find(object => object.id === 'garden:signal-control');
     assert.ok(control, 'the starter exposes its semantic signal control through the public registry');
     const controlReference = { id: control.id, registrationId: control.registrationId };
@@ -143,11 +147,17 @@ function verifySampleInput(consumer) {
     const nextCompletion = root.diagnostics.snapshot().objects.find(object => object.id === 'garden:completion');
     assert.notEqual(nextCompletion.registrationId, completed.registrationId);
     assert.equal(root.diagnostics.selectObject(completionReference).reason, 'stale-registration');
+    const measured = root.diagnostics.snapshot().performance;
+    assert.ok(measured.totalFrames > measured.sampleCapacity);
+    assert.equal(measured.samples.length, 5);
+    assert.ok(measured.samples.every(sample => sample.updateMs >= 0 && sample.renderMs >= 0));
     root.unmount();
     assert.equal(global.window.__REACT_GAME_DIAGNOSTICS__, undefined);
     assert.equal(canvas.count(), 0);
     assert.equal(global.window.count(), 0);
     assert.equal(frames.size, 0);
+    assert.equal(root.diagnostics.snapshot().performance.state, 'stopped');
+    assert.ok(Object.values(root.diagnostics.snapshot().performance.counts).every(count => count === 0));
   } finally {
     root?.unmount();
     GameReconciler.flushPassiveEffects();
@@ -226,10 +236,21 @@ const invalidEntry: number = result.config.paths.entry;
 
   fs.writeFileSync(path.join(consumer, 'diagnostic-api.ts'), `
 import { createDiagnosticHost, useDiagnosticObject, type DiagnosticObjectInput,
-  type DiagnosticObjectReference } from 'react-game';
+  type DiagnosticObjectReference, type DiagnosticPerformanceSnapshot,
+  type DiagnosticPerformanceOptions, type DiagnosticFrameSample, type DiagnosticTimingStats,
+  type DiagnosticResourceCounts } from 'react-game';
 const descriptor: DiagnosticObjectInput = { id: 'sample:control', kind: 'control', label: 'Sample control', properties: { count: 1 }, source: { file: 'src/Game.tsx', line: 3 } };
 function Probe() { useDiagnosticObject(descriptor); return null; }
-const host = createDiagnosticHost({ projectId: 'sample-game', buildId: 'sample-build', target: {} });
+const performanceOptions: DiagnosticPerformanceOptions = { sampleCapacity: 60 };
+const host = createDiagnosticHost({ projectId: 'sample-game', buildId: 'sample-build', target: {}, performance: performanceOptions });
+const performance: DiagnosticPerformanceSnapshot | null = host.api.snapshot().performance;
+if (performance) {
+  const sample: DiagnosticFrameSample | undefined = performance.samples[0];
+  const statistics: DiagnosticTimingStats = performance.stats.renderMs;
+  const mean: number | null = statistics.mean;
+  const resources: DiagnosticResourceCounts = performance.counts;
+  const nativeObjects: number = resources.nativeObjects;
+}
 const registered = host.registerObject(descriptor);
 if (registered.ok) {
   const reference: DiagnosticObjectReference = { id: registered.registration.id, registrationId: registered.registration.registrationId };
@@ -246,6 +267,10 @@ host.api.selectObject({ id: 'sample:control' });
 useDiagnosticObject({ id: 'sample:bad', kind: 'control', label: 'Bad', properties: { activate: () => {} } });
 // @ts-expect-error The browser diagnostics API cannot move gameplay objects.
 host.api.moveObject('sample:control', { x: 10 });
+// @ts-expect-error Performance capacity must be a number.
+createDiagnosticHost({ projectId: 'sample-game', buildId: 'sample-build', performance: { sampleCapacity: '60' } });
+// @ts-expect-error Browser observations do not expose a way to inject frame samples.
+host.api.recordFrame({ frameIntervalMs: 33, updateMs: 1, renderMs: 2 });
 `);
   run(process.execPath, [require.resolve('typescript/bin/tsc'), '--noEmit', '--strict', '--skipLibCheck',
     '--moduleResolution', 'node', '--target', 'ES2020', '--types', 'react', 'diagnostic-api.ts'], { cwd: consumer });

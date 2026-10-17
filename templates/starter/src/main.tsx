@@ -36,6 +36,7 @@ function mount() {
     projectId: __REACT_GAME_PROJECT_ID__,
     buildId: __REACT_GAME_BUILD_ID__,
     buildStatusUrl: '/__react_game__/build-state',
+    performance: true,
   } });
   window.addEventListener('resize', resize);
 }

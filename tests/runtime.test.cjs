@@ -242,6 +242,133 @@ test('object diagnostic metadata getters are rejected without evaluation during 
   assert.ok(root.diagnostics.snapshot().runtime.errors.some(error => error.source === 'objects' && /getter/i.test(error.message)));
 });
 
+test('performance observations are disabled by default without clock reads or resource traversal', t => {
+  const h = harness(t);
+  const previousClock = Object.getOwnPropertyDescriptor(global, 'performance');
+  const originalCounts = CanvasAdapter.prototype.getDiagnosticCounts;
+  let clocks = 0;
+  let traversals = 0;
+  Object.defineProperty(global, 'performance', { configurable: true, value: { now() { clocks++; throw new Error('Disabled measurement read the clock'); } } });
+  CanvasAdapter.prototype.getDiagnosticCounts = function () { traversals++; throw new Error('Disabled measurement inspected resources'); };
+  try {
+    for (const performance of [undefined, false]) {
+      const root = h.mount(scene(0), undefined, { diagnostics: { projectId: 'disabled-performance', buildId: 'build-a', target: global.window, performance } }).root;
+      h.step(40); h.step(80);
+      assert.equal(root.diagnostics.snapshot().performance, null);
+      root.unmount();
+    }
+    assert.equal(clocks, 0);
+    assert.equal(traversals, 0);
+  } finally {
+    Object.defineProperty(global, 'performance', previousClock);
+    CanvasAdapter.prototype.getDiagnosticCounts = originalCounts;
+  }
+});
+
+test('performance samples measure executed ticks and callback/render phases with bounded history and live resource counts', t => {
+  const h = harness(t);
+  const previousClock = Object.getOwnPropertyDescriptor(global, 'performance');
+  const originalRender = CanvasAdapter.prototype.render;
+  let clock = 0;
+  let clockReads = 0;
+  Object.defineProperty(global, 'performance', { configurable: true, value: { now() { clockReads++; return clock; } } });
+  CanvasAdapter.prototype.render = function () { originalRender.call(this); clock += 3; };
+  function Probe() {
+    useGameLoop(() => { clock += 4; });
+    useDiagnosticObject({ id: 'performance:probe', kind: 'probe', label: 'Performance probe', properties: {} });
+    return scene(0);
+  }
+  const options = { diagnostics: { projectId: 'performance-test', buildId: 'build-a', target: global.window, performance: { sampleCapacity: 2 } } };
+  try {
+    const root = h.mount(React.createElement(Probe), undefined, options).root;
+    const initial = root.diagnostics.snapshot().performance;
+    assert.equal(initial.state, 'collecting');
+    assert.equal(initial.totalFrames, 0);
+    assert.equal(initial.stats.updateMs.mean, null);
+    assert.equal(initial.counts.updateCallbacks, 1);
+    assert.equal(initial.counts.animationFramePending, 1);
+    assert.equal(initial.counts.registeredDiagnosticObjects, 1);
+    assert.ok(initial.counts.nativeObjects > 0);
+    assert.ok(initial.counts.cameraListeners > 0);
+    h.step(10);
+    assert.equal(clockReads, 0, 'skipped RAF callbacks are not executed tick samples');
+    clock = 100; h.step(40);
+    assert.deepEqual(root.diagnostics.snapshot().performance.samples, [{ frameIntervalMs: null, updateMs: 4, renderMs: 3 }]);
+    clock = 200; h.step(80);
+    clock = 350; h.step(120);
+    const measured = root.diagnostics.snapshot().performance;
+    assert.equal(measured.totalFrames, 3);
+    assert.equal(measured.sampleCapacity, 2);
+    assert.deepEqual(measured.samples, [
+      { frameIntervalMs: 100, updateMs: 4, renderMs: 3 },
+      { frameIntervalMs: 150, updateMs: 4, renderMs: 3 },
+    ]);
+    assert.deepEqual(measured.stats.frameIntervalMs, { count: 2, min: 100, mean: 125, p50: 100, p95: 150, max: 150 });
+    assert.equal(measured.stats.updateMs.mean, 4);
+    assert.equal(measured.stats.renderMs.mean, 3);
+    measured.samples[0].renderMs = 999;
+    measured.counts.nativeObjects = 999;
+    assert.equal(root.diagnostics.snapshot().performance.samples[0].renderMs, 3);
+    root.update(React.createElement(Scene));
+    GameReconciler.flushPassiveEffects();
+    const removed = root.diagnostics.snapshot().performance;
+    assert.equal(removed.counts.updateCallbacks, 0);
+    assert.equal(removed.counts.registeredDiagnosticObjects, 0);
+    assert.ok(removed.counts.nativeObjects < initial.counts.nativeObjects);
+    const retained = root.diagnostics;
+    root.unmount();
+    const stopped = retained.snapshot().performance;
+    assert.equal(stopped.state, 'stopped');
+    assert.ok(Object.values(stopped.counts).every(count => count === 0));
+    assert.equal(h.pending.size, 0);
+    const restarted = h.mount(React.createElement(Probe), undefined, options).root;
+    assert.equal(restarted.diagnostics.snapshot().performance.totalFrames, 0);
+    assert.equal(restarted.diagnostics.snapshot().performance.samples.length, 0);
+    restarted.unmount();
+  } finally {
+    Object.defineProperty(global, 'performance', previousClock);
+    CanvasAdapter.prototype.render = originalRender;
+  }
+});
+
+test('performance failures are contained and teardown clears counts after rendering or adapter errors', t => {
+  const h = harness(t);
+  const originalCounts = CanvasAdapter.prototype.getDiagnosticCounts;
+  const originalRender = CanvasAdapter.prototype.render;
+  const originalDestroy = CanvasAdapter.prototype.destroy;
+  const originalError = console.error;
+  const options = { diagnostics: { projectId: 'performance-errors', buildId: 'build-a', target: global.window, performance: true } };
+  const root = h.mount(scene(0), undefined, options).root;
+  try {
+    CanvasAdapter.prototype.getDiagnosticCounts = () => { throw new Error('Resource observation failed'); };
+    const brokenCounts = root.diagnostics.snapshot();
+    assert.equal(brokenCounts.performance, null);
+    assert.ok(brokenCounts.runtime.errors.some(error => error.source === 'performance'));
+    h.step(40);
+    assert.equal(h.pending.size, 1, 'diagnostic resource errors must not stop gameplay');
+    CanvasAdapter.prototype.getDiagnosticCounts = originalCounts;
+    assert.equal(root.diagnostics.snapshot().performance.totalFrames, 1);
+    CanvasAdapter.prototype.render = () => { throw new Error('Render failed'); };
+    console.error = () => {};
+    h.step(80);
+    assert.equal(root.diagnostics.snapshot().performance.state, 'stopped');
+    assert.ok(Object.values(root.diagnostics.snapshot().performance.counts).every(count => count === 0));
+    assert.equal(h.pending.size, 0);
+    CanvasAdapter.prototype.render = originalRender;
+    const second = h.mount(scene(0), undefined, options).root;
+    CanvasAdapter.prototype.destroy = function () { originalDestroy.call(this); throw new Error('Adapter teardown failed'); };
+    assert.throws(() => second.unmount(), /Adapter teardown failed/);
+    assert.equal(second.diagnostics.snapshot().performance.state, 'stopped');
+    assert.ok(Object.values(second.diagnostics.snapshot().performance.counts).every(count => count === 0));
+    assert.equal(h.pending.size, 0);
+  } finally {
+    CanvasAdapter.prototype.getDiagnosticCounts = originalCounts;
+    CanvasAdapter.prototype.render = originalRender;
+    CanvasAdapter.prototype.destroy = originalDestroy;
+    console.error = originalError;
+  }
+});
+
 test('render updates its tree and unmount releases effects, input listeners and RAF; restart is isolated', t => {
   const h = harness(t);
   const frames = [];
@@ -328,11 +455,15 @@ test('unmount from a frame callback never schedules another frame', t => {
     useGameLoop(() => root.unmount());
     return scene(10);
   }
-  ({ root } = h.mount(React.createElement(Stopper)));
+  ({ root } = h.mount(React.createElement(Stopper), undefined, {
+    diagnostics: { projectId: 'stop-in-tick', buildId: 'build-a', target: global.window, performance: true },
+  }));
   assert.ok(h.pending.has(0), 'RAF IDs may be zero');
   h.step(40);
   assert.equal(h.pending.size, 0);
   assert.equal(getCurrentCanvas(), null);
+  assert.equal(root.diagnostics.snapshot().performance.totalFrames, 0, 'a tick interrupted by unmount is not a completed sample');
+  assert.ok(Object.values(root.diagnostics.snapshot().performance.counts).every(count => count === 0));
 });
 
 test('updates add and remove sprites without stale rendering or hit-test results', t => {
@@ -419,10 +550,14 @@ test('a thrown React update releases mounted effects, input and RAF before a res
     if (broken) throw new Error('broken update');
     return scene(10);
   }
-  const { root, canvas } = h.mount(React.createElement(Probe));
+  const { root, canvas } = h.mount(React.createElement(Probe), undefined, {
+    diagnostics: { projectId: 'react-error', buildId: 'build-a', target: global.window, performance: true },
+  });
   h.step(40);
   assert.equal(frames, 1);
   assert.throws(() => root.update(React.createElement(Probe, { broken: true })), /broken update/);
+  assert.equal(root.diagnostics.snapshot().performance.state, 'stopped');
+  assert.ok(Object.values(root.diagnostics.snapshot().performance.counts).every(count => count === 0));
   assert.equal(h.pending.size, 0);
   assert.equal(getCurrentCanvas(), null);
   assert.equal(getComponentAtPosition(12, 12), null);

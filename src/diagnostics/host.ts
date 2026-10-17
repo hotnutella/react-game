@@ -1,3 +1,4 @@
+import { DiagnosticPerformanceCollector, type DiagnosticPerformanceOptions, type DiagnosticPerformanceSnapshot } from './performance';
 import { copyDiagnosticValue, type JsonValue } from './serialization';
 import { DiagnosticObjectRegistry, type DiagnosticObjectInput, type DiagnosticObjectRegistrationResult,
   type DiagnosticObjectResult, type DiagnosticObjectSelection, type DiagnosticObjectSnapshot } from './objects';
@@ -25,6 +26,7 @@ export interface DiagnosticSnapshot {
   game: JsonValue;
   objects: DiagnosticObjectSnapshot[];
   selection: DiagnosticObjectSnapshot | null;
+  performance: DiagnosticPerformanceSnapshot | null;
 }
 export interface DiagnosticApi {
   readonly snapshot: () => DiagnosticSnapshot;
@@ -45,9 +47,12 @@ export interface DiagnosticOptions {
   buildStatusUrl?: string;
   /** Build status polling interval, 100–60,000 ms; defaults to 1,000. */
   pollIntervalMs?: number;
+  /** Opt-in bounded CPU timings and live resource counts; disabled by default. */
+  performance?: boolean | DiagnosticPerformanceOptions;
 }
 export interface DiagnosticHost {
   readonly api: DiagnosticApi;
+  readonly performance?: DiagnosticPerformanceCollector;
   publish(): void;
   setRuntimeStatus(status: 'running' | 'failed' | 'stopped'): void;
   recordError(source: string, error: unknown): void;
@@ -92,6 +97,10 @@ export function createDiagnosticHost(options: DiagnosticOptions): DiagnosticHost
       throw new Error('buildStatusUrl requires a page origin for absolute URLs');
     }
   }
+  if (options.performance !== undefined && typeof options.performance !== 'boolean' &&
+    (!options.performance || typeof options.performance !== 'object')) throw new Error('performance must be a boolean or options object');
+  const performance = options.performance === undefined || options.performance === false ? undefined
+    : new DiagnosticPerformanceCollector(options.performance === true ? {} : options.performance, () => host.publish());
   const existing = owners.get(target);
   if (!existing && Object.getOwnPropertyDescriptor(target, '__REACT_GAME_DIAGNOSTICS__')) {
     throw new Error('Diagnostic target already has a host that this engine does not own');
@@ -129,15 +138,20 @@ export function createDiagnosticHost(options: DiagnosticOptions): DiagnosticHost
       try { game = copyDiagnosticValue(provider()); }
       catch (error) { addError('snapshot', error); }
     }
+    let observation: DiagnosticPerformanceSnapshot | null = null;
+    if (performance) {
+      try { observation = performance.snapshot(); observation.counts.registeredDiagnosticObjects = objects.size; }
+      catch (error) { addError('performance', error); }
+    }
     return {
       protocolVersion: DIAGNOSTIC_PROTOCOL_VERSION, projectId, sessionId, observedAt: Date.now(),
       runtime: { status: runtimeStatus, errors: errors.map(error => ({ ...error })) },
-      build: { ...build }, game: copyDiagnosticValue(game), ...objects.snapshot(),
+      build: { ...build }, game: copyDiagnosticValue(game), ...objects.snapshot(), performance: observation,
     };
   };
   const api: DiagnosticApi = Object.freeze({ snapshot: sample, selectObject: (selection: DiagnosticObjectSelection | null) => objects.select(selection) });
   const host: DiagnosticHost = {
-    api,
+    api, performance,
     publish() {
       if (!active || target.__REACT_GAME_DIAGNOSTICS__ !== api) return;
       const snapshot = sample();
@@ -166,6 +180,7 @@ export function createDiagnosticHost(options: DiagnosticOptions): DiagnosticHost
       if (!active) return;
       active = false;
       objects.dispose();
+      performance?.stop();
       runtimeStatus = 'stopped';
       provider = undefined;
       clearInterval(timer);

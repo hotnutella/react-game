@@ -43,6 +43,16 @@ interface CanvasScene {
   children: (CanvasSprite | CanvasUIObject)[];
 }
 
+export interface CanvasDiagnosticCounts {
+  readonly nativeObjects: number;
+  readonly layers: number;
+  readonly scenes: number;
+  readonly sprites: number;
+  readonly uiObjects: number;
+  readonly cachedTextures: number;
+  readonly pendingTextures: number;
+}
+
 export class CanvasAdapter implements RenderAdapter {
   private canvas!: HTMLCanvasElement;
   private ctx!: CanvasRenderingContext2D;
@@ -101,6 +111,32 @@ export class CanvasAdapter implements RenderAdapter {
 
   getCanvas(): HTMLCanvasElement {
     return this.canvas;
+  }
+
+  /** Attached native objects include hidden objects; these are not draw-call counts. */
+  getDiagnosticCounts(): CanvasDiagnosticCounts {
+    const counts = { nativeObjects: 0, layers: 0, scenes: 0, sprites: 0, uiObjects: 0,
+      cachedTextures: 0, pendingTextures: 0 };
+    if (this.destroyed) return counts;
+    counts.cachedTextures = this.textureCache.size;
+    counts.pendingTextures = this.pendingTextureLoads.size;
+    // Match the active roots used by render(), including its legacy scene fallback.
+    const pending: (CanvasLayer | CanvasScene | CanvasSprite | CanvasUIObject)[] =
+      this.layers.length ? [...this.layers] : this.scene ? [this.scene] : [];
+    const seen = new Set<object>();
+    while (pending.length) {
+      const object = pending.pop()!;
+      if (seen.has(object)) continue;
+      seen.add(object);
+      if ('children' in object) {
+        if ('name' in object) counts.layers++;
+        else counts.scenes++;
+        for (const child of object.children) pending.push(child);
+      } else if ('kind' in object) counts.uiObjects++;
+      else counts.sprites++;
+    }
+    counts.nativeObjects = seen.size;
+    return counts;
   }
 
   beginFrame(): void {

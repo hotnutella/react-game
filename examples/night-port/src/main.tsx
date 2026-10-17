@@ -31,7 +31,10 @@ function mount() {
   viewport = getViewportSize();
   root = render(screen(), canvas, {
     autoLayers: false,
-    diagnostics: { projectId: 'night-port', buildId: BUILD_ID, buildStatusUrl: '/__react_game__/build-state' },
+    diagnostics: {
+      projectId: 'night-port', buildId: BUILD_ID, buildStatusUrl: '/__react_game__/build-state',
+      performance: { sampleCapacity: 300 },
+    },
   });
   window.addEventListener('resize', resize);
 }

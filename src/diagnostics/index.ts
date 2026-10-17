@@ -7,3 +7,5 @@ export type { DiagnosticObjectInput, DiagnosticObjectDetails, DiagnosticObjectSn
   DiagnosticObjectResult, DiagnosticObjectRegistrationResult, DiagnosticObjectFailureReason,
   DiagnosticObjectSource } from './objects';
 export type { JsonValue } from './serialization';
+export type { DiagnosticPerformanceOptions, DiagnosticFrameSample, DiagnosticTimingStats,
+  DiagnosticResourceCounts, DiagnosticPerformanceSnapshot } from './performance';

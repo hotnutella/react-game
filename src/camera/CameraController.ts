@@ -64,6 +64,10 @@ export class CameraController implements CameraActions {
 
   getSnapshot = (): CameraState => this.state;
 
+  getSubscriberCount(): number {
+    return this.listeners.size;
+  }
+
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };

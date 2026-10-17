@@ -157,6 +157,8 @@ export class DiagnosticObjectRegistry {
     return { ok: true };
   }
 
+  get size(): number { return this.entries.size; }
+
   snapshot(): { objects: DiagnosticObjectSnapshot[]; selection: DiagnosticObjectSnapshot | null } {
     const objects = [...this.entries.values()].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0).map(copy);
     const selected = this.selected && this.entries.get(this.selected.id);

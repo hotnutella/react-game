@@ -76,6 +76,9 @@ test('watch rebuilds refresh runtime identity and remove successful metadata aft
   let watcher;
   let timeout;
   let step = 0;
+  const entryFilename = path.join(root, 'src/main.js');
+  const realEntryFilename = fs.realpathSync(entryFilename);
+  let requestedSource = fs.readFileSync(entryFilename, 'utf8');
   const ids = new Set();
   try {
     await new Promise((resolve, reject) => {
@@ -83,11 +86,21 @@ test('watch rebuilds refresh runtime identity and remove successful metadata aft
       watcher = compiler.watch({ aggregateTimeout: 10, poll: 50 }, (error, stats) => {
         try {
           assert.ifError(error);
+          const entry = [...stats.compilation.modules].find(module =>
+            module.resource === entryFilename || module.resource === realEntryFilename);
+          assert.ok(entry?.originalSource(), 'Each completion must identify the entry source it actually compiled');
+          // Polling can complete a cached preceding compilation after the test
+          // has requested new source. Wait for that source, not a callback count.
+          // A failed completion must still invalidate metadata, even if obsolete.
+          if (stats.hasErrors()) {
+            assert.equal(fs.existsSync(path.join(root, 'dist/build-info.json')), false, 'Failed builds cannot retain success metadata.');
+          }
+          if (entry.originalSource().source().toString() !== requestedSource) return;
           if (step === 3) {
             assert.ok(stats.hasErrors());
-            assert.equal(fs.existsSync(path.join(root, 'dist/build-info.json')), false, 'Failed builds cannot retain success metadata.');
             step++;
-            fs.writeFileSync(path.join(root, 'src/main.js'), 'console.log("repaired", __REACT_GAME_BUILD_ID__);');
+            requestedSource = 'console.log("repaired", __REACT_GAME_BUILD_ID__);';
+            fs.writeFileSync(entryFilename, requestedSource);
             return;
           }
           assert.equal(stats.hasErrors(), false, stats.toString({ all: false, errors: true }));
@@ -99,7 +112,10 @@ test('watch rebuilds refresh runtime identity and remove successful metadata aft
           step++;
           if (step === 1) fs.writeFileSync(path.join(root, 'src/content.json'), '{"color":"red"}');
           else if (step === 2) fs.writeFileSync(path.join(root, 'node_modules/react-game/dist/index.js'), '// engine updated');
-          else if (step === 3) fs.writeFileSync(path.join(root, 'src/main.js'), 'syntax error !!!');
+          else if (step === 3) {
+            requestedSource = 'syntax error !!!';
+            fs.writeFileSync(entryFilename, requestedSource);
+          }
           else resolve();
         } catch (failure) { reject(failure); }
       });
