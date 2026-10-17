@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button, Layer, Panel, Scene, Sprite, Text, useCamera, useDiagnosticSnapshot, useGameLoop } from 'react-game';
 import { HarborWorld } from './HarborWorld';
+import { WorkbenchDiagnostics } from './WorkbenchDiagnostics';
 import materialIcon from './assets/world/material-crate.svg';
 import cargoIcon from './assets/world/cargo-crate.svg';
 import lanternIcon from './assets/world/signal-lantern.svg';
@@ -286,6 +287,7 @@ export function NightPort({ width, height = 800, content = NIGHT_PORT_CONFIG }:
   const availability = action ? getActionAvailability(state, action, now, content) : { allowed: false };
 
   return <>
+    <WorkbenchDiagnostics jobs={benchJobs} secondWorkbench={state.upgrades.secondWorkbench} now={now} />
     <Layer name="gameplay" cameraAffected>
       <HarborWorld content={content} layout={layout} state={state} now={now} selected={selected} benchJobs={benchJobs}
         onSelect={select} onInspect={inspect} onAct={act} events={worldEvents} cameraX={camera.x} cameraY={camera.y} />

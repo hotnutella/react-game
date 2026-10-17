@@ -4,7 +4,7 @@ const packagePath = require.resolve(process.env.REACT_GAME_PACKAGE || '../dist')
 const React = require('node:module').createRequire(packagePath)('react');
 const {
   render, Scene, Sprite, Layer, CanvasAdapter, GameReconciler, getCurrentCanvas,
-  getComponentAtPosition, useGameLoop, useKeyboard, useMouse, useDiagnosticSnapshot,
+  getComponentAtPosition, useGameLoop, useKeyboard, useMouse, useDiagnosticSnapshot, useDiagnosticObject,
 } = require(packagePath);
 
 class FakeTarget {
@@ -68,6 +68,7 @@ function harness(t) {
 
 const scene = x => React.createElement(Scene, { backgroundColor: '#112233' },
   React.createElement(Sprite, { x, y: 10, width: 20, height: 20 }));
+const objectReference = object => ({ id: object.id, registrationId: object.registrationId });
 
 test('opt-in root diagnostics serialize committed game state, report loop failures and disappear on unmount', t => {
   const h = harness(t);
@@ -84,7 +85,7 @@ test('opt-in root diagnostics serialize committed game state, report loop failur
   const options = { diagnostics: { projectId: 'runtime-test', buildId: 'build-a', target: global.window } };
   const { root } = h.mount(React.createElement(Probe, { score: 1 }), undefined, options);
   assert.equal(root.diagnostics, global.window.__REACT_GAME_DIAGNOSTICS__);
-  assert.deepEqual(Object.keys(root.diagnostics), ['snapshot']);
+  assert.deepEqual(Object.keys(root.diagnostics).sort(), ['selectObject', 'snapshot']);
   const first = root.diagnostics.snapshot();
   assert.equal(first.projectId, 'runtime-test');
   assert.equal(first.runtime.status, 'running');
@@ -117,6 +118,128 @@ test('diagnostics and root ownership are released even if adapter teardown throw
   assert.equal(global.window.__REACT_GAME_DIAGNOSTICS__, undefined);
   assert.equal(h.pending.size, 0);
   h.mount(scene(1)).root.unmount();
+});
+
+test('registered diagnostic objects retain selected context through rerenders and reject stale tokens after removal or restart', t => {
+  const h = harness(t);
+  function ObjectProbe({ count }) {
+    useDiagnosticObject({ id: 'workshop:bench', kind: 'workbench', label: 'Workshop bench', properties: { count }, source: { file: 'src/Workshop.tsx', line: 12 } });
+    return scene(count);
+  }
+  const options = { diagnostics: { projectId: 'registry-test', buildId: 'build-a', target: global.window } };
+  const root = h.mount(React.createElement(ObjectProbe, { count: 1 }), undefined, options).root;
+  const first = root.diagnostics.snapshot().objects[0];
+  assert.equal(first.id, 'workshop:bench');
+  assert.equal(first.kind, 'workbench');
+  assert.deepEqual(first.source, { file: 'src/Workshop.tsx', line: 12 });
+  assert.equal(root.diagnostics.selectObject(objectReference(first)).ok, true);
+  const selected = root.diagnostics.snapshot().selection;
+  assert.equal(selected.properties.count, 1);
+  selected.properties.count = 999;
+  root.update(React.createElement(ObjectProbe, { count: 2 }));
+  GameReconciler.flushPassiveEffects();
+  const updated = root.diagnostics.snapshot();
+  assert.equal(updated.objects.length, 1);
+  assert.equal(updated.objects[0].registrationId, first.registrationId);
+  assert.equal(updated.selection.registrationId, first.registrationId);
+  assert.equal(updated.selection.properties.count, 2);
+  root.update(scene(0));
+  GameReconciler.flushPassiveEffects();
+  assert.deepEqual(root.diagnostics.snapshot().objects, []);
+  assert.equal(root.diagnostics.snapshot().selection, null);
+  assert.equal(root.diagnostics.selectObject(objectReference(first)).ok, false);
+  root.update(React.createElement(ObjectProbe, { count: 3 }));
+  GameReconciler.flushPassiveEffects();
+  const replacement = root.diagnostics.snapshot().objects[0];
+  assert.notEqual(replacement.registrationId, first.registrationId);
+  assert.equal(root.diagnostics.selectObject(objectReference(first)).reason, 'stale-registration');
+  assert.equal(root.diagnostics.selectObject(objectReference(replacement)).ok, true);
+  assert.equal(root.diagnostics.selectObject(null).ok, true);
+  assert.equal(root.diagnostics.snapshot().selection, null);
+  const oldApi = root.diagnostics;
+  root.unmount();
+  assert.deepEqual(oldApi.snapshot().objects, []);
+  assert.equal(oldApi.snapshot().selection, null);
+  assert.equal(oldApi.selectObject(objectReference(replacement)).ok, false);
+  const restarted = h.mount(React.createElement(ObjectProbe, { count: 4 }), undefined, options).root;
+  assert.notEqual(restarted.diagnostics.snapshot().objects[0].registrationId, replacement.registrationId);
+  assert.equal(restarted.diagnostics.selectObject(objectReference(replacement)).reason, 'stale-registration');
+});
+
+test('diagnostic hooks preserve the real owner after duplicate cleanup and report rejected updates without stopping gameplay', t => {
+  const h = harness(t);
+  function ObjectProbe({ owner, invalid = false }) {
+    useDiagnosticObject({ id: 'shared:object', kind: 'probe', label: 'Shared object', properties: invalid ? { invalid: () => {} } : { owner } });
+    return null;
+  }
+  const element = (duplicate, invalid = false) => React.createElement(Scene, null,
+    React.createElement(ObjectProbe, { key: 'owner', owner: 'first', invalid }),
+    duplicate ? React.createElement(ObjectProbe, { key: 'duplicate', owner: 'second' }) : null);
+  const root = h.mount(element(true), undefined, { diagnostics: { projectId: 'duplicates', buildId: 'build-a', target: global.window } }).root;
+  const first = root.diagnostics.snapshot().objects[0];
+  assert.equal(root.diagnostics.snapshot().objects.length, 1);
+  assert.equal(first.properties.owner, 'first');
+  assert.ok(root.diagnostics.snapshot().runtime.errors.some(error => error.source === 'objects'));
+  root.diagnostics.selectObject(objectReference(first));
+  root.update(element(false));
+  GameReconciler.flushPassiveEffects();
+  assert.equal(root.diagnostics.snapshot().objects[0].registrationId, first.registrationId, 'failed duplicate cleanup must not remove the owner');
+  root.update(element(false, true));
+  GameReconciler.flushPassiveEffects();
+  const invalid = root.diagnostics.snapshot();
+  assert.equal(invalid.runtime.status, 'running');
+  assert.equal(invalid.selection.registrationId, first.registrationId);
+  assert.deepEqual(invalid.selection.properties, { owner: 'first' }, 'rejected metadata must preserve the last valid context');
+  assert.ok(invalid.runtime.errors.some(error => error.source === 'objects' && /invalid|JSON|serializ|function/i.test(error.message)));
+  root.update(element(false));
+  GameReconciler.flushPassiveEffects();
+  assert.equal(root.diagnostics.snapshot().objects[0].registrationId, first.registrationId);
+});
+
+test('object diagnostics are inert by default and invalid descriptors do not throw during a render', t => {
+  const h = harness(t);
+  let inspected = 0;
+  const descriptor = new Proxy({}, { get() { inspected++; throw new Error('Malformed object descriptor'); } });
+  function Probe() { useDiagnosticObject(descriptor); return scene(1); }
+  const ordinary = h.mount(React.createElement(Probe)).root;
+  assert.equal(inspected, 0, 'disabled diagnostics must not inspect object metadata');
+  assert.equal(ordinary.diagnostics, undefined);
+  ordinary.unmount();
+  const diagnosed = h.mount(React.createElement(Probe), undefined, { diagnostics: { projectId: 'invalid-object', buildId: 'build-a', target: global.window } }).root;
+  assert.equal(diagnosed.diagnostics.snapshot().runtime.status, 'running');
+  assert.deepEqual(diagnosed.diagnostics.snapshot().objects, []);
+  assert.ok(diagnosed.diagnostics.snapshot().runtime.errors.some(error => error.source === 'objects'));
+});
+
+test('object diagnostic metadata getters are rejected without evaluation during render or update', t => {
+  const h = harness(t);
+  let invoked = 0;
+  function Probe({ descriptor }) { useDiagnosticObject(descriptor); return scene(0); }
+  const descriptor = { id: 'safe:object', kind: 'probe', label: 'Safe object', properties: { count: 1 } };
+  const root = h.mount(React.createElement(Probe, { descriptor }), undefined,
+    { diagnostics: { projectId: 'getter-test', buildId: 'build-a', target: global.window } }).root;
+  const original = root.diagnostics.snapshot().objects[0];
+  const badProperties = Object.defineProperty({ ...descriptor }, 'properties', { enumerable: true, get() { invoked++; return { count: 999 }; } });
+  root.update(React.createElement(Probe, { descriptor: badProperties }));
+  GameReconciler.flushPassiveEffects();
+  assert.equal(invoked, 0);
+  const current = root.diagnostics.snapshot().objects[0];
+  assert.equal(current.registrationId, original.registrationId);
+  assert.deepEqual(current.properties, { count: 1 });
+  const badId = Object.defineProperty({ ...descriptor }, 'id', { enumerable: true, get() { invoked++; return 'safe:object'; } });
+  root.update(React.createElement(Probe, { descriptor: badId }));
+  GameReconciler.flushPassiveEffects();
+  assert.equal(invoked, 0);
+  assert.equal(root.diagnostics.snapshot().objects[0].registrationId, original.registrationId);
+  assert.deepEqual(root.diagnostics.snapshot().objects[0].properties, { count: 1 });
+  for (const id of [null, 12, '', 'bad id']) {
+    root.update(React.createElement(Probe, { descriptor: { ...descriptor, id, properties: { count: 999 } } }));
+    GameReconciler.flushPassiveEffects();
+    assert.equal(root.diagnostics.snapshot().objects[0].registrationId, original.registrationId);
+    assert.deepEqual(root.diagnostics.snapshot().objects[0].properties, { count: 1 });
+  }
+  assert.equal(root.diagnostics.snapshot().runtime.status, 'running');
+  assert.ok(root.diagnostics.snapshot().runtime.errors.some(error => error.source === 'objects' && /getter/i.test(error.message)));
 });
 
 test('render updates its tree and unmount releases effects, input listeners and RAF; restart is isolated', t => {

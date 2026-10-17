@@ -1,4 +1,6 @@
 import { copyDiagnosticValue, type JsonValue } from './serialization';
+import { DiagnosticObjectRegistry, type DiagnosticObjectInput, type DiagnosticObjectRegistrationResult,
+  type DiagnosticObjectResult, type DiagnosticObjectSelection, type DiagnosticObjectSnapshot } from './objects';
 
 export const DIAGNOSTIC_PROTOCOL_VERSION = 1;
 export type DiagnosticRuntimeStatus = 'starting' | 'running' | 'failed' | 'stopped';
@@ -21,8 +23,14 @@ export interface DiagnosticSnapshot {
   runtime: { status: DiagnosticRuntimeStatus; errors: DiagnosticError[] };
   build: DiagnosticBuildState;
   game: JsonValue;
+  objects: DiagnosticObjectSnapshot[];
+  selection: DiagnosticObjectSnapshot | null;
 }
-export interface DiagnosticApi { readonly snapshot: () => DiagnosticSnapshot }
+export interface DiagnosticApi {
+  readonly snapshot: () => DiagnosticSnapshot;
+  /** Select diagnostic context only; this cannot invoke gameplay actions. */
+  readonly selectObject: (selection: DiagnosticObjectSelection | null) => DiagnosticObjectResult;
+}
 export interface DiagnosticsTarget {
   readonly __REACT_GAME_DIAGNOSTICS__?: DiagnosticApi;
   readonly document?: Document;
@@ -44,6 +52,7 @@ export interface DiagnosticHost {
   setRuntimeStatus(status: 'running' | 'failed' | 'stopped'): void;
   recordError(source: string, error: unknown): void;
   setSnapshotProvider(provider: () => JsonValue): () => void;
+  registerObject(object: DiagnosticObjectInput): DiagnosticObjectRegistrationResult;
   dispose(): void;
 }
 
@@ -111,6 +120,10 @@ export function createDiagnosticHost(options: DiagnosticOptions): DiagnosticHost
     errors.push(detail);
     if (errors.length > 20) errors.shift();
   };
+  const objects = new DiagnosticObjectRegistry(sessionId, () => host.publish(), error => {
+    addError('objects', error);
+    host.publish();
+  });
   const sample = (): DiagnosticSnapshot => {
     if (active && provider) {
       try { game = copyDiagnosticValue(provider()); }
@@ -119,10 +132,10 @@ export function createDiagnosticHost(options: DiagnosticOptions): DiagnosticHost
     return {
       protocolVersion: DIAGNOSTIC_PROTOCOL_VERSION, projectId, sessionId, observedAt: Date.now(),
       runtime: { status: runtimeStatus, errors: errors.map(error => ({ ...error })) },
-      build: { ...build }, game: copyDiagnosticValue(game),
+      build: { ...build }, game: copyDiagnosticValue(game), ...objects.snapshot(),
     };
   };
-  const api: DiagnosticApi = Object.freeze({ snapshot: sample });
+  const api: DiagnosticApi = Object.freeze({ snapshot: sample, selectObject: (selection: DiagnosticObjectSelection | null) => objects.select(selection) });
   const host: DiagnosticHost = {
     api,
     publish() {
@@ -140,6 +153,7 @@ export function createDiagnosticHost(options: DiagnosticOptions): DiagnosticHost
       addError(source, error);
       host.publish();
     },
+    registerObject(object) { return objects.register(object); },
     setSnapshotProvider(next) {
       if (!active) return () => {};
       if (typeof next !== 'function') throw new Error('Diagnostic snapshot provider must be a function');
@@ -151,6 +165,7 @@ export function createDiagnosticHost(options: DiagnosticOptions): DiagnosticHost
     dispose() {
       if (!active) return;
       active = false;
+      objects.dispose();
       runtimeStatus = 'stopped';
       provider = undefined;
       clearInterval(timer);

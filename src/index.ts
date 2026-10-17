@@ -15,9 +15,13 @@ export { useManifest, withManifestProvider } from './manifest';
 export { Text, Panel, Button, Stack } from './components';
 export type { UIPositionProps, TextProps, PanelProps, ButtonProps, StackProps } from './components';
 export type { Manifest, ManifestState } from './manifest';
-export { useDiagnosticSnapshot, createDiagnosticHost, DIAGNOSTIC_PROTOCOL_VERSION } from './diagnostics';
+export { useDiagnosticSnapshot, useDiagnosticObject, createDiagnosticHost, DIAGNOSTIC_PROTOCOL_VERSION } from './diagnostics';
 export type { DiagnosticOptions, DiagnosticSnapshot, DiagnosticApi, DiagnosticHost,
   DiagnosticBuildState, DiagnosticError, DiagnosticRuntimeStatus, DiagnosticsTarget, JsonValue } from './diagnostics';
+export type { DiagnosticObjectInput, DiagnosticObjectDetails, DiagnosticObjectSnapshot,
+  DiagnosticObjectRegistration, DiagnosticObjectResult, DiagnosticObjectReference,
+  DiagnosticObjectSelection, DiagnosticObjectRegistrationResult, DiagnosticObjectFailureReason,
+  DiagnosticObjectSource } from './diagnostics';
 
 // Adapters
 export { CanvasAdapter } from './adapters/CanvasAdapter';

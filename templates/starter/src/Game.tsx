@@ -1,11 +1,24 @@
 import { useState } from 'react';
-import { Button, Panel, Scene, Sprite, Text, useDiagnosticSnapshot } from 'react-game';
+import { Button, Panel, Scene, Sprite, Text, useDiagnosticObject, useDiagnosticSnapshot } from 'react-game';
 
 const SIGNAL_COUNT = 6;
+
+function CompletedGardenDiagnostic() {
+  useDiagnosticObject({
+    id: 'garden:completion', kind: 'goal', label: 'Completed garden',
+    properties: { litFlowers: SIGNAL_COUNT }, source: { file: 'src/Game.tsx' },
+  });
+  return null;
+}
 
 export function SignalGarden({ width, height }: { width: number; height: number }) {
   const [signals, setSignals] = useState(0);
   useDiagnosticSnapshot(() => ({ litFlowers: signals, totalFlowers: SIGNAL_COUNT }), [signals]);
+  useDiagnosticObject({
+    id: 'garden:signal-control', kind: 'control', label: 'Send a pulse',
+    properties: { litFlowers: signals, remaining: SIGNAL_COUNT - signals, disabled: signals === SIGNAL_COUNT },
+    source: { file: 'src/Game.tsx' },
+  });
   const compact = width < 600;
   const contentWidth = Math.min(680, width - 40);
   const left = (width - contentWidth) / 2;
@@ -23,6 +36,7 @@ export function SignalGarden({ width, height }: { width: number; height: number 
 
   return (
     <Scene width={width} height={height} backgroundColor="#091e23">
+      {complete && <CompletedGardenDiagnostic />}
       <Text x={left} y={top} width={contentWidth} text="A SMALL EXPERIMENT IN LIGHT" fontSize={11} fontWeight={600} color="#91b6af" />
       <Text x={left} y={top + 24} width={contentWidth} text="Signal Garden" fontSize={compact ? 32 : 44} fontWeight={700} color="#eef5dc" />
       <Text x={left} y={top + (compact ? 73 : 84)} width={contentWidth} height={44} text="Six sleeping flowers. A little light from you." fontSize={compact ? 14 : 16} lineHeight={21} color="#b6ccc1" />

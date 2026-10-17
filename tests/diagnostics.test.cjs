@@ -41,7 +41,7 @@ test('diagnostic host exposes only detached snapshots and inert DOM data, with o
   const host = create(destination);
   t.after(() => host.dispose());
   const api = destination.__REACT_GAME_DIAGNOSTICS__;
-  assert.deepEqual(Object.keys(api), ['snapshot']);
+  assert.deepEqual(Object.keys(api), ['snapshot', 'selectObject']);
   assert.ok(Object.isFrozen(api));
   assert.equal(Object.getOwnPropertyDescriptor(destination, '__REACT_GAME_DIAGNOSTICS__').writable, false);
   let value = { count: 1, nested: { active: true } };

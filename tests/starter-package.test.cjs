@@ -107,22 +107,42 @@ function verifySampleInput(consumer) {
     step();
     assert.ok(hasText('0 / 6 LIT'));
     assert.equal(root.diagnostics.snapshot().game.litFlowers, 0);
+    const control = root.diagnostics.snapshot().objects.find(object => object.id === 'garden:signal-control');
+    assert.ok(control, 'the starter exposes its semantic signal control through the public registry');
+    const controlReference = { id: control.id, registrationId: control.registrationId };
+    assert.equal(root.diagnostics.selectObject(controlReference).ok, true);
+    assert.equal(root.diagnostics.snapshot().selection.properties.litFlowers, 0);
+    assert.equal(root.diagnostics.snapshot().selection.source.file, 'src/Game.tsx');
+    assert.equal(root.diagnostics.snapshot().game.litFlowers, 0, 'diagnostic selection does not dispatch gameplay input');
     tap('Start over');
     assert.ok(hasText('0 / 6 LIT'), 'reset begins disabled');
     for (let count = 1; count <= 6; count++) {
       tap('Send a pulse');
       assert.ok(hasText(`${count} / 6 LIT`), `pointer input should light beacon ${count}`);
       assert.equal(root.diagnostics.snapshot().game.litFlowers, count);
+      assert.equal(root.diagnostics.snapshot().selection.registrationId, control.registrationId);
+      assert.equal(root.diagnostics.snapshot().selection.properties.litFlowers, count);
     }
+    const completed = root.diagnostics.snapshot().objects.find(object => object.id === 'garden:completion');
+    assert.ok(completed, 'finishing a round registers its temporary completion object');
+    const completionReference = { id: completed.id, registrationId: completed.registrationId };
+    assert.equal(root.diagnostics.selectObject(completionReference).ok, true);
     tap('The garden is glowing');
     assert.ok(hasText('6 / 6 LIT'), 'completed gardens cannot accumulate extra signals');
     root.update(React.createElement(SignalGarden, { width: 390, height: 710 }));
     step();
     assert.ok(hasText('6 / 6 LIT'), 'responsive rerenders preserve the round');
+    assert.equal(root.diagnostics.snapshot().selection.registrationId, completed.registrationId);
     tap('Start over');
     assert.ok(hasText('0 / 6 LIT'));
+    assert.equal(root.diagnostics.snapshot().selection, null, 'removing a selected object clears diagnostic selection');
+    assert.equal(root.diagnostics.selectObject(completionReference).ok, false);
     tap('Send a pulse');
     assert.ok(hasText('1 / 6 LIT'), 'a new round accepts input');
+    for (let count = 2; count <= 6; count++) tap('Send a pulse');
+    const nextCompletion = root.diagnostics.snapshot().objects.find(object => object.id === 'garden:completion');
+    assert.notEqual(nextCompletion.registrationId, completed.registrationId);
+    assert.equal(root.diagnostics.selectObject(completionReference).reason, 'stale-registration');
     root.unmount();
     assert.equal(global.window.__REACT_GAME_DIAGNOSTICS__, undefined);
     assert.equal(canvas.count(), 0);
@@ -203,6 +223,32 @@ const invalidEntry: number = result.config.paths.entry;
 `);
   run(process.execPath, [require.resolve('typescript/bin/tsc'), '--noEmit', '--strict', '--skipLibCheck',
     '--moduleResolution', 'node', '--target', 'ES2020', '--types', 'react', 'project-api.ts'], { cwd: consumer });
+
+  fs.writeFileSync(path.join(consumer, 'diagnostic-api.ts'), `
+import { createDiagnosticHost, useDiagnosticObject, type DiagnosticObjectInput,
+  type DiagnosticObjectReference } from 'react-game';
+const descriptor: DiagnosticObjectInput = { id: 'sample:control', kind: 'control', label: 'Sample control', properties: { count: 1 }, source: { file: 'src/Game.tsx', line: 3 } };
+function Probe() { useDiagnosticObject(descriptor); return null; }
+const host = createDiagnosticHost({ projectId: 'sample-game', buildId: 'sample-build', target: {} });
+const registered = host.registerObject(descriptor);
+if (registered.ok) {
+  const reference: DiagnosticObjectReference = { id: registered.registration.id, registrationId: registered.registration.registrationId };
+  registered.registration.update({ kind: 'control', label: 'Updated control', properties: { count: 2 } });
+  host.api.selectObject(reference);
+  registered.registration.dispose();
+}
+host.api.selectObject(null);
+const selected = host.api.snapshot().selection;
+if (selected) { const token: string = selected.registrationId; }
+// @ts-expect-error Selection requires the current registration token, not an ID alone.
+host.api.selectObject({ id: 'sample:control' });
+// @ts-expect-error Explicit serializable metadata cannot contain gameplay functions.
+useDiagnosticObject({ id: 'sample:bad', kind: 'control', label: 'Bad', properties: { activate: () => {} } });
+// @ts-expect-error The browser diagnostics API cannot move gameplay objects.
+host.api.moveObject('sample:control', { x: 10 });
+`);
+  run(process.execPath, [require.resolve('typescript/bin/tsc'), '--noEmit', '--strict', '--skipLibCheck',
+    '--moduleResolution', 'node', '--target', 'ES2020', '--types', 'react', 'diagnostic-api.ts'], { cwd: consumer });
 
   fs.writeFileSync(path.join(consumer, 'verification-webpack.config.cjs'), `
 const config = require('./webpack.config.cjs');
