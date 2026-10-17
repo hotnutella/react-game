@@ -287,3 +287,4 @@ export function createProject(options: CreateProjectOptions): CreateProjectResul
 export * from './build';
 export * from './operations';
 export * from './preview';
+export * from './diagnostics';

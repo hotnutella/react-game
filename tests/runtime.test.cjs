@@ -4,7 +4,7 @@ const packagePath = require.resolve(process.env.REACT_GAME_PACKAGE || '../dist')
 const React = require('node:module').createRequire(packagePath)('react');
 const {
   render, Scene, Sprite, Layer, CanvasAdapter, GameReconciler, getCurrentCanvas,
-  getComponentAtPosition, useGameLoop, useKeyboard, useMouse,
+  getComponentAtPosition, useGameLoop, useKeyboard, useMouse, useDiagnosticSnapshot,
 } = require(packagePath);
 
 class FakeTarget {
@@ -51,8 +51,8 @@ function harness(t) {
   });
   return {
     createCanvas, pending,
-    mount(element, canvas = createCanvas()) {
-      const root = render(element, canvas);
+    mount(element, canvas = createCanvas(), options) {
+      const root = render(element, canvas, options);
       roots.push(root);
       GameReconciler.flushPassiveEffects();
       return { root, canvas };
@@ -68,6 +68,56 @@ function harness(t) {
 
 const scene = x => React.createElement(Scene, { backgroundColor: '#112233' },
   React.createElement(Sprite, { x, y: 10, width: 20, height: 20 }));
+
+test('opt-in root diagnostics serialize committed game state, report loop failures and disappear on unmount', t => {
+  const h = harness(t);
+  const ordinary = h.mount(scene(0)).root;
+  assert.equal(ordinary.diagnostics, undefined);
+  assert.equal(global.window.__REACT_GAME_DIAGNOSTICS__, undefined);
+  ordinary.unmount();
+  function Probe({ score, fail = false }) {
+    // Direct reads must use the latest provider even without a DOM publication.
+    useDiagnosticSnapshot(() => ({ score }), []);
+    useGameLoop(() => { if (fail) throw new Error('Intentional update failure'); });
+    return scene(score);
+  }
+  const options = { diagnostics: { projectId: 'runtime-test', buildId: 'build-a', target: global.window } };
+  const { root } = h.mount(React.createElement(Probe, { score: 1 }), undefined, options);
+  assert.equal(root.diagnostics, global.window.__REACT_GAME_DIAGNOSTICS__);
+  assert.deepEqual(Object.keys(root.diagnostics), ['snapshot']);
+  const first = root.diagnostics.snapshot();
+  assert.equal(first.projectId, 'runtime-test');
+  assert.equal(first.runtime.status, 'running');
+  assert.equal(first.build.displayedBuildId, 'build-a');
+  assert.deepEqual(first.game, { score: 1 });
+  first.game.score = 999;
+  assert.equal(root.diagnostics.snapshot().game.score, 1);
+  root.update(React.createElement(Probe, { score: 2, fail: true }));
+  GameReconciler.flushPassiveEffects();
+  assert.equal(root.diagnostics.snapshot().game.score, 2);
+  const oldError = console.error;
+  try { console.error = () => {}; h.step(40); } finally { console.error = oldError; }
+  assert.ok(root.diagnostics.snapshot().runtime.errors.some(error => error.source === 'update' && error.message.includes('Intentional update failure')));
+  root.unmount();
+  assert.equal(global.window.__REACT_GAME_DIAGNOSTICS__, undefined);
+  assert.equal(h.pending.size, 0);
+  const restarted = h.mount(React.createElement(Probe, { score: 0 }), undefined, options).root;
+  assert.notEqual(restarted.diagnostics.snapshot().sessionId, first.sessionId);
+  assert.deepEqual(restarted.diagnostics.snapshot().game, { score: 0 });
+});
+
+test('diagnostics and root ownership are released even if adapter teardown throws', t => {
+  const h = harness(t);
+  const { root } = h.mount(scene(0), undefined, { diagnostics: { projectId: 'cleanup', buildId: 'build-a', target: global.window } });
+  const original = CanvasAdapter.prototype.destroy;
+  try {
+    CanvasAdapter.prototype.destroy = function () { original.call(this); throw new Error('Teardown failed'); };
+    assert.throws(() => root.unmount(), /Teardown failed/);
+  } finally { CanvasAdapter.prototype.destroy = original; }
+  assert.equal(global.window.__REACT_GAME_DIAGNOSTICS__, undefined);
+  assert.equal(h.pending.size, 0);
+  h.mount(scene(1)).root.unmount();
+});
 
 test('render updates its tree and unmount releases effects, input listeners and RAF; restart is isolated', t => {
   const h = harness(t);

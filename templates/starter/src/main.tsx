@@ -1,6 +1,9 @@
 import { render, type RenderRoot } from 'react-game';
 import { SignalGarden } from './Game';
 
+declare const __REACT_GAME_BUILD_ID__: string;
+declare const __REACT_GAME_PROJECT_ID__: string;
+
 function viewportSize() {
   const width = Math.max(1, document.documentElement.clientWidth);
   return { width, height: Math.max(width < 600 ? 650 : 710, window.innerHeight) };
@@ -29,7 +32,11 @@ function mount() {
   viewport = viewportSize();
   canvas.width = viewport.width;
   canvas.height = viewport.height;
-  root = render(screen(), canvas);
+  root = render(screen(), canvas, { diagnostics: {
+    projectId: __REACT_GAME_PROJECT_ID__,
+    buildId: __REACT_GAME_BUILD_ID__,
+    buildStatusUrl: '/__react_game__/build-state',
+  } });
   window.addEventListener('resize', resize);
 }
 

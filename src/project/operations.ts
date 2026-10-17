@@ -49,6 +49,11 @@ export interface ProjectBuildState {
   status: 'building' | 'succeeded' | 'failed';
   mode: 'production' | 'development';
   buildId: string | null;
+  /** Fingerprint requested for this attempt; unknown while a watcher is invalidating. */
+  requestedBuildId: string | null;
+  /** Historical success, retained for diagnostics only; never authorizes preview. */
+  lastSuccessfulBuildId: string | null;
+  attemptId: string | null;
   outputPath: string;
   artifactDigest: string | null;
   error?: string;
@@ -80,10 +85,17 @@ export function readProjectBuildState(directory: string): ProjectBuildState | nu
     if (!['building', 'succeeded', 'failed'].includes(value.status) ||
       !['production', 'development'].includes(value.mode) || typeof value.outputPath !== 'string' ||
       !(value.buildId === null || typeof value.buildId === 'string') ||
-      !(value.artifactDigest === null || typeof value.artifactDigest === 'string')) {
+      !(value.artifactDigest === null || typeof value.artifactDigest === 'string') ||
+      ['requestedBuildId', 'lastSuccessfulBuildId', 'attemptId'].some(key => {
+        const field = value[key as keyof ProjectBuildState];
+        return field !== undefined && field !== null && typeof field !== 'string';
+      })) {
       throw new Error('Invalid build state');
     }
-    return value;
+    // Earlier shared builds remain readable while new attempts use all fields.
+    return { ...value, requestedBuildId: value.requestedBuildId ?? value.buildId,
+      lastSuccessfulBuildId: value.lastSuccessfulBuildId ?? (value.status === 'succeeded' ? value.buildId : null),
+      attemptId: value.attemptId ?? null };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw new Error(`Cannot read build state: ${(error as Error).message}`);
@@ -217,6 +229,10 @@ function operation(directory: string, name: ProjectOperationName, options: Proje
   let unlock: (() => void) | undefined;
   let config: ProjectConfig | undefined;
   let ownsBuildState = false;
+  let requestedBuildId: string | null = null;
+  let lastSuccessfulBuildId: string | null = null;
+  let attemptId: string | null = null;
+  let attemptStatus: ProjectBuildState['status'] | undefined;
   let previewBuildId: string | null = null;
   let developmentBuildId: string | null = null;
   let developmentUrl: string | undefined;
@@ -235,8 +251,11 @@ function operation(directory: string, name: ProjectOperationName, options: Proje
   };
   const state = (status: ProjectBuildState['status'], buildId: string | null = null, digest: string | null = null, error?: string) => {
     if (!current.outputPath) return;
+    if (status === 'succeeded') requestedBuildId = lastSuccessfulBuildId = buildId;
+    attemptStatus = status;
     writeState(current.directory, { status, mode: name === 'dev' ? 'development' : 'production',
-      buildId, outputPath: current.outputPath, artifactDigest: digest, ...(error ? { error } : {}) });
+      buildId, requestedBuildId, lastSuccessfulBuildId, attemptId,
+      outputPath: current.outputPath, artifactDigest: digest, ...(error ? { error } : {}) });
   };
   const signalGroup = (signal: NodeJS.Signals) => {
     if (!child?.pid) return;
@@ -261,7 +280,7 @@ function operation(directory: string, name: ProjectOperationName, options: Proje
   const failChild = (message: string) => { fatalError = message; terminate(); };
   const message = (value: unknown) => {
     if (!value || typeof value !== 'object' || stopped || completed || fatalError) return;
-    const event = value as { type?: string; status?: string; buildId?: string; error?: string; url?: string };
+    const event = value as { type?: string; status?: string; buildId?: string; requestedBuildId?: string | null; attemptId?: string; error?: string; url?: string };
     if ((name === 'preview' || name === 'dev') && event.type === 'react-game:ready') {
       if (typeof event.url !== 'string' || !/^https?:\/\//.test(event.url)) { failChild('Preview reported an invalid readiness URL'); return; }
       if (name === 'preview') {
@@ -292,19 +311,31 @@ function operation(directory: string, name: ProjectOperationName, options: Proje
         if (developmentBuildId) update({ status: 'ready', url: developmentUrl, buildId: developmentBuildId });
       }
     }
-    if (name !== 'dev' || event.type !== 'react-game:build') return;
+    if ((name !== 'dev' && name !== 'build') || event.type !== 'react-game:build') return;
     try {
+      if (name === 'build') {
+        if (event.status === 'building') {
+          requestedBuildId = typeof event.requestedBuildId === 'string' ? event.requestedBuildId : null;
+          state('building');
+        }
+        return;
+      }
       if (event.status === 'building') {
+        if (typeof event.attemptId === 'string') attemptId = event.attemptId;
+        else if (attemptStatus !== 'building') attemptId = randomUUID();
+        requestedBuildId = typeof event.requestedBuildId === 'string' ? event.requestedBuildId : null;
         developmentBuildId = null;
         state('building');
         update({ status: 'running', buildId: null, error: undefined });
       } else if (event.status === 'failed') {
+        if (event.attemptId && event.attemptId !== attemptId) return;
         developmentBuildId = null;
         const error = typeof event.error === 'string' ? event.error : 'Development compilation failed';
         state('failed', null, null, error);
         update({ status: 'failed', buildId: null, error });
         settleReady();
       } else if (event.status === 'succeeded') {
+        if (event.attemptId && event.attemptId !== attemptId) return;
         const expected = createBuildIdentity(current.directory, 'development').info.buildId;
         if (event.buildId !== expected) throw new Error('Development compiler reported a stale or invalid build ID');
         developmentBuildId = expected;
@@ -369,9 +400,14 @@ function operation(directory: string, name: ProjectOperationName, options: Proje
       if (options.signal?.aborted) requestStop();
       if (stopped) { finish({ status: 'stopped', buildId: null }); return; }
       if (name === 'build' || name === 'dev') {
+        try { lastSuccessfulBuildId = readProjectBuildState(current.directory)?.lastSuccessfulBuildId ?? null; }
+        catch { /* A new checked attempt may replace unreadable historical metadata. */ }
         ownsBuildState = true;
+        attemptId = randomUUID();
         state('building');
         invalidateInfo(current.outputPath);
+        requestedBuildId = createBuildIdentity(current.directory, name === 'dev' ? 'development' : 'production').info.buildId;
+        state('building');
       }
       if (name === 'preview') {
         previewBuildId = validateCurrentBuild(current.directory).buildId;

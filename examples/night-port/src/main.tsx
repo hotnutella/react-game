@@ -2,6 +2,7 @@ import { render, type RenderRoot } from 'react-game';
 import { NightPort } from './NightPort';
 import { NIGHT_PORT_CONFIG, WORKSHOP_CONFIG } from './game';
 import { getViewportSize } from './layout';
+import { BUILD_ID } from './build-info';
 
 const content = new URLSearchParams(window.location.search).get('variant') === 'workshop'
   ? WORKSHOP_CONFIG : NIGHT_PORT_CONFIG;
@@ -28,7 +29,10 @@ function resize() {
 function mount() {
   if (root) return;
   viewport = getViewportSize();
-  root = render(screen(), canvas, { autoLayers: false });
+  root = render(screen(), canvas, {
+    autoLayers: false,
+    diagnostics: { projectId: 'night-port', buildId: BUILD_ID, buildStatusUrl: '/__react_game__/build-state' },
+  });
   window.addEventListener('resize', resize);
 }
 mount();

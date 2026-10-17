@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Button, Panel, Scene, Sprite, Text } from 'react-game';
+import { Button, Panel, Scene, Sprite, Text, useDiagnosticSnapshot } from 'react-game';
 
 const SIGNAL_COUNT = 6;
 
 export function SignalGarden({ width, height }: { width: number; height: number }) {
   const [signals, setSignals] = useState(0);
+  useDiagnosticSnapshot(() => ({ litFlowers: signals, totalFlowers: SIGNAL_COUNT }), [signals]);
   const compact = width < 600;
   const contentWidth = Math.min(680, width - 40);
   const left = (width - contentWidth) / 2;

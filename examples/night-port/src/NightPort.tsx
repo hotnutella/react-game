@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Button, Layer, Panel, Scene, Sprite, Text, useCamera, useGameLoop } from 'react-game';
+import { Button, Layer, Panel, Scene, Sprite, Text, useCamera, useDiagnosticSnapshot, useGameLoop } from 'react-game';
 import { HarborWorld } from './HarborWorld';
 import materialIcon from './assets/world/material-crate.svg';
 import cargoIcon from './assets/world/cargo-crate.svg';
@@ -7,7 +7,7 @@ import lanternIcon from './assets/world/signal-lantern.svg';
 import { getActionAvailability, getProductionDuration, NIGHT_PORT_CONFIG,
   type GameContent, type GameAction, type ProductionJob } from './game';
 import { GameSession, type SessionResult } from './game/persistence';
-import { installDiagnostics, publishDiagnostics } from './game/diagnostics';
+import { createDiagnosticSnapshot } from './game/diagnostics';
 import { getScreenLayout, getCameraBounds, getCameraTarget, LOCATIONS, WORLD_TARGETS,
   type HarborLocation, type WorldTarget, type WorldEvent, type WorldEvents } from './layout';
 
@@ -52,12 +52,11 @@ export function NightPort({ width, height = 800, content = NIGHT_PORT_CONFIG }:
   const slots = useRef(new Map(session.initial.state.jobs.map((job, index) => [job.id, index])));
   const layout = getScreenLayout(width, height);
   const camera = useCamera();
-  const diagnosticView = useRef({ selectedLocation: selected, selectedRecipe: recipeId, inspectedObject: inspected,
-    camera: { x: camera.x, y: camera.y, dragging: camera.isDragging } });
-  diagnosticView.current = { selectedLocation: selected, selectedRecipe: recipeId, inspectedObject: inspected,
-    camera: { x: camera.x, y: camera.y, dragging: camera.isDragging } };
-  useEffect(() => installDiagnostics(window, session.controller, () => diagnosticView.current), [session]);
-  useEffect(() => publishDiagnostics(window), [state, saveError, selected, recipeId, inspected, Math.floor(now / 1000)]);
+  useDiagnosticSnapshot(() => createDiagnosticSnapshot(session.controller, now, {
+    selectedLocation: selected, selectedRecipe: recipeId, inspectedObject: inspected,
+    camera: { x: camera.x, y: camera.y, dragging: camera.isDragging },
+  }), [session, state, saveError, selected, recipeId, inspected, Math.floor(now / 1000),
+    camera.x, camera.y, camera.isDragging]);
   const navigation = useRef<{ x: number; y: number } | null>(null);
   const previousLayout = useRef<typeof layout | null>(null);
   const { setBounds, setCamera, setDragEnabled } = camera;

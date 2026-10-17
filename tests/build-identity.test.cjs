@@ -110,3 +110,49 @@ test('watch rebuilds refresh runtime identity and remove successful metadata aft
     await new Promise(resolve => compiler.close(resolve));
   }
 });
+
+test('an invalidated in-flight compilation cannot report its result under the next attempt identity', t => {
+  const root = fixture(t);
+  const hook = () => ({ callbacks: [], tap(_name, callback) { this.callbacks.push(callback); }, call(...args) { for (const callback of this.callbacks) callback(...args); } });
+  const hooks = Object.fromEntries(['invalid', 'beforeCompile', 'thisCompilation', 'done', 'failed'].map(name => [name, hook()]));
+  const compiler = {
+    context: root, options: { mode: 'development', output: { path: path.join(root, 'dist') } }, hooks,
+    webpack: {
+      DefinePlugin: class { static runtimeValue(callback) { return callback; } apply() {} },
+      Compilation: { PROCESS_ASSETS_STAGE_ADDITIONAL: 0 }, sources: { RawSource: class {} },
+    },
+  };
+  const compilation = () => ({ fileDependencies: new Set(), contextDependencies: new Set(), hooks: { processAssets: hook() } });
+  const connected = process.connected;
+  const send = process.send;
+  const events = [];
+  process.connected = true;
+  process.send = (event, callback) => { events.push(event); callback?.(); return true; };
+  try {
+    new BuildIdentityPlugin().apply(compiler);
+    hooks.beforeCompile.call();
+    const old = compilation();
+    hooks.thisCompilation.call(old);
+    const oldAttempt = events.at(-1).attemptId;
+    hooks.invalid.call();
+    const newAttempt = events.at(-1).attemptId;
+    assert.notEqual(newAttempt, oldAttempt);
+    assert.equal(events.at(-1).requestedBuildId, null);
+    const before = events.length;
+    hooks.done.call({ compilation: old, hasErrors: () => true, toString: () => 'obsolete compiler error' });
+    hooks.failed.call(new Error('obsolete fatal error'));
+    assert.equal(events.length, before, 'obsolete failure must leave the new requested attempt building');
+    hooks.beforeCompile.call();
+    const next = compilation();
+    hooks.thisCompilation.call(next);
+    assert.equal(events.at(-1).attemptId, newAttempt);
+    assert.match(events.at(-1).requestedBuildId, /^sha256-/);
+    hooks.done.call({ compilation: next, hasErrors: () => false });
+    assert.equal(events.at(-1).status, 'succeeded');
+    assert.equal(events.at(-1).attemptId, newAttempt);
+    assert.equal(events.at(-1).buildId, createBuildIdentity(root, 'development').info.buildId);
+  } finally {
+    if (connected === undefined) delete process.connected; else process.connected = connected;
+    if (send === undefined) delete process.send; else process.send = send;
+  }
+});

@@ -1,4 +1,3 @@
-import { BUILD_ID } from '../build-info';
 import { SAVE_VERSION } from './persistence';
 import type { GameSession } from './persistence';
 import { getActionAvailability } from './rules';
@@ -17,7 +16,6 @@ export interface DiagnosticView {
 export function createDiagnosticSnapshot(
   session: GameSession,
   now: number,
-  buildId = BUILD_ID,
   view?: DiagnosticView,
 ) {
   const { state, content, status } = session;
@@ -36,8 +34,7 @@ export function createDiagnosticSnapshot(
   ];
 
   return {
-    projectId: content.projectId,
-    buildId,
+    contentId: content.projectId,
     schemaVersion: DIAGNOSTIC_SCHEMA_VERSION,
     observedAt: now,
     resources: { money: state.money, reputation: state.reputation },
@@ -73,64 +70,5 @@ export function createDiagnosticSnapshot(
         x: view.camera.x, y: view.camera.y, dragging: view.camera.dragging,
       } } : {}),
     } } : {}),
-  };
-}
-
-export interface DiagnosticsApi {
-  readonly snapshot: () => ReturnType<typeof createDiagnosticSnapshot>;
-}
-
-export interface DiagnosticsTarget {
-  readonly __REACT_GAME_DIAGNOSTICS__?: DiagnosticsApi;
-  readonly document?: Document;
-}
-
-declare global {
-  interface Window extends DiagnosticsTarget {}
-}
-
-const bridges = new WeakMap<DiagnosticsTarget, { readonly api: DiagnosticsApi; readonly node: HTMLScriptElement }>();
-
-/** Mirror the explicit snapshot into inert DOM data for isolated browser inspection. */
-export function publishDiagnostics(target: DiagnosticsTarget): void {
-  const bridge = bridges.get(target);
-  if (bridge && target.__REACT_GAME_DIAGNOSTICS__ === bridge.api) {
-    bridge.node.textContent = JSON.stringify(bridge.api.snapshot());
-  }
-}
-
-/** Only snapshots are exposed; commands, session references and clock controls stay private. */
-export function installDiagnostics(
-  target: DiagnosticsTarget,
-  session: GameSession,
-  viewProvider?: () => DiagnosticView,
-): () => void {
-  const api: DiagnosticsApi = Object.freeze({
-    snapshot: () => createDiagnosticSnapshot(session, Date.now(), BUILD_ID, viewProvider?.()),
-  });
-  Object.defineProperty(target, '__REACT_GAME_DIAGNOSTICS__', {
-    value: api,
-    configurable: true,
-    enumerable: false,
-    writable: false,
-  });
-  const previousBridge = bridges.get(target);
-  previousBridge?.node.remove();
-  bridges.delete(target);
-  const node = target.document?.createElement('script');
-  if (node) {
-    node.id = 'react-game-diagnostics';
-    node.type = 'application/json';
-    node.hidden = true;
-    target.document!.body.appendChild(node);
-    bridges.set(target, { api, node });
-    publishDiagnostics(target);
-  }
-  return () => {
-    node?.remove();
-    if (bridges.get(target)?.api === api) bridges.delete(target);
-    if (target.__REACT_GAME_DIAGNOSTICS__ === api) {
-      Reflect.deleteProperty(target, '__REACT_GAME_DIAGNOSTICS__');
-    }
   };
 }

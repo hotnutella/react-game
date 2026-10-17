@@ -5,6 +5,7 @@ import type { UpdateCallback } from './components/Core/Game';
 import { Game, GameLoopContext } from './components';
 import { Layer, DEFAULT_LAYERS, type LayerType, type LayerProps } from './components/Core/Layer';
 import { CameraController, CameraProvider, type CameraOptions } from './camera';
+import { createDiagnosticHost, DiagnosticProvider, type DiagnosticOptions, type DiagnosticApi, type DiagnosticHost } from './diagnostics';
 
 export { Game, Layer, Scene, Sprite, Animation, Interactive, GameLoopContext, Easing, DEFAULT_LAYERS } from './components';
 export type { GameProps, GameComponentProps, LayerProps, LayerType, SceneProps, SpriteProps, AnimationProps, AnimatableProps, EasingFunction, AnimationControls, UpdateCallback, InteractiveProps, InteractiveEventHandlers } from './components';
@@ -14,6 +15,9 @@ export { useManifest, withManifestProvider } from './manifest';
 export { Text, Panel, Button, Stack } from './components';
 export type { UIPositionProps, TextProps, PanelProps, ButtonProps, StackProps } from './components';
 export type { Manifest, ManifestState } from './manifest';
+export { useDiagnosticSnapshot, createDiagnosticHost, DIAGNOSTIC_PROTOCOL_VERSION } from './diagnostics';
+export type { DiagnosticOptions, DiagnosticSnapshot, DiagnosticApi, DiagnosticHost,
+  DiagnosticBuildState, DiagnosticError, DiagnosticRuntimeStatus, DiagnosticsTarget, JsonValue } from './diagnostics';
 
 // Adapters
 export { CanvasAdapter } from './adapters/CanvasAdapter';
@@ -33,9 +37,12 @@ export interface RenderOptions {
   camera?: CameraOptions;
   /** Set false when the root component returns its own sibling world and UI Layers. */
   autoLayers?: boolean;
+  /** Explicit, read-only diagnostics. Omitted by default; disposed with this root. */
+  diagnostics?: DiagnosticOptions;
 }
 
 export interface RenderRoot {
+  readonly diagnostics?: DiagnosticApi;
   /** Update the mounted React tree without restarting the game loop. */
   update(element: React.ReactElement): void;
   /** Stop rendering and release the React tree, effects, input and adapter. */
@@ -121,6 +128,12 @@ export function render(
   adapter.initialize(canvas, canvas.width, canvas.height);
   adapter.setCameraController(camera);
   setCurrentAdapter(adapter);
+  let diagnostics: DiagnosticHost | null;
+  try { diagnostics = options?.diagnostics ? createDiagnosticHost(options.diagnostics) : null; }
+  catch (error) {
+    try { adapter.destroy(); } finally { setCurrentAdapter(null); }
+    throw error;
+  }
 
   const callbacks = new Set<UpdateCallback>();
   let deltaTime = 0;
@@ -144,10 +157,14 @@ export function render(
     adapter,
   };
   const container = GameReconciler.createContainer(
-    rootGameInstance, 0, null, false, null, '', console.error, null
+    rootGameInstance, 0, null, false, null, '', error => {
+      diagnostics?.recordError('react', error);
+      console.error(error);
+    }, null
   );
 
   const root: RenderRoot = {
+    ...(diagnostics ? { diagnostics: diagnostics.api } : {}),
     update(nextElement) {
       if (!mounted) throw new Error('Cannot update an unmounted ReactGame root.');
       try {
@@ -157,11 +174,14 @@ export function render(
           width: canvas.width, height: canvas.height,
         }, children);
         GameReconciler.updateContainer(
-          React.createElement(CameraProvider, { controller: camera },
-            React.createElement(GameLoopContext.Provider, { value: context }, game)),
+          React.createElement(DiagnosticProvider, { host: diagnostics },
+            React.createElement(CameraProvider, { controller: camera },
+              React.createElement(GameLoopContext.Provider, { value: context }, game))),
           container, null, null
         );
       } catch (error) {
+        diagnostics?.recordError('react', error);
+        diagnostics?.setRuntimeStatus('failed');
         root.unmount();
         throw error;
       }
@@ -180,9 +200,13 @@ export function render(
         GameReconciler.flushPassiveEffects();
       } finally {
         callbacks.clear();
-        adapter.destroy();
-        setCurrentAdapter(null);
-        activeRoot = null;
+        try { adapter.destroy(); }
+        finally {
+          setCurrentAdapter(null);
+          activeRoot = null;
+          try { diagnostics?.setRuntimeStatus('stopped'); }
+          finally { diagnostics?.dispose(); }
+        }
       }
     },
   };
@@ -196,11 +220,16 @@ export function render(
       lastFrameTime = currentTime;
       callbacks.forEach(callback => {
         try { callback(deltaTime); }
-        catch (error) { console.error('Error in game loop callback:', error); }
+        catch (error) {
+          diagnostics?.recordError('update', error);
+          console.error('Error in game loop callback:', error);
+        }
       });
       if (!mounted) return;
       try { adapter.render(); }
       catch (error) {
+        diagnostics?.recordError('render', error);
+        diagnostics?.setRuntimeStatus('failed');
         console.error('Error in render:', error);
         root.unmount();
         return;
@@ -212,6 +241,7 @@ export function render(
   activeRoot = root;
   try {
     root.update(element);
+    diagnostics?.setRuntimeStatus('running');
     animationFrame = requestAnimationFrame(gameLoop);
   } catch (error) {
     root.unmount();

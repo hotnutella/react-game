@@ -64,6 +64,12 @@ test('public preview validates startup, serves safe HTTP, rejects stale builds a
   assert.match(response.headers['content-type'], /text\/html/);
   assert.equal(response.headers['cache-control'], 'no-store');
   assert.equal(response.headers['x-content-type-options'], 'nosniff');
+  const diagnostics = await request(preview.url, '/__react_game__/build-state');
+  assert.equal(diagnostics.status, 200);
+  assert.equal(JSON.parse(diagnostics.body).requestedBuildId, built.buildId);
+  assert.equal(JSON.parse(diagnostics.body).lastSuccessfulBuildId, built.buildId);
+  assert.equal(diagnostics.body.includes(root), false);
+  assert.equal((await request(preview.url, '/__react_game__/build-state', 'POST')).status, 405);
   const head = await request(preview.url, '/', 'HEAD');
   assert.equal(head.status, 200);
   assert.equal(head.body, '');
@@ -84,6 +90,10 @@ test('public preview validates startup, serves safe HTTP, rejects stale builds a
   for (const status of ['building', 'failed']) {
     fs.writeFileSync(stateFile, JSON.stringify({ ...state, status, buildId: null, artifactDigest: null }));
     assert.equal((await request(preview.url)).status, 503);
+    const diagnostic = await request(preview.url, '/__react_game__/build-state');
+    assert.equal(diagnostic.status, 200, 'the read-only status endpoint precedes the invalid-output gate');
+    assert.equal(JSON.parse(diagnostic.body).status, status);
+    assert.equal(JSON.parse(diagnostic.body).lastSuccessfulBuildId, built.buildId);
   }
   fs.writeFileSync(stateFile, successful);
   assert.equal((await request(preview.url)).status, 200);

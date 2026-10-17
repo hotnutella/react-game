@@ -101,14 +101,18 @@ function verifySampleInput(consumer) {
   };
   const hasText = text => texts.some(item => item.text === text);
   try {
-    root = render(React.createElement(SignalGarden, { width: 800, height: 800 }), canvas);
+    root = render(React.createElement(SignalGarden, { width: 800, height: 800 }), canvas, {
+      diagnostics: { projectId: 'sample-game', buildId: 'package-build', target: global.window },
+    });
     step();
     assert.ok(hasText('0 / 6 LIT'));
+    assert.equal(root.diagnostics.snapshot().game.litFlowers, 0);
     tap('Start over');
     assert.ok(hasText('0 / 6 LIT'), 'reset begins disabled');
     for (let count = 1; count <= 6; count++) {
       tap('Send a pulse');
       assert.ok(hasText(`${count} / 6 LIT`), `pointer input should light beacon ${count}`);
+      assert.equal(root.diagnostics.snapshot().game.litFlowers, count);
     }
     tap('The garden is glowing');
     assert.ok(hasText('6 / 6 LIT'), 'completed gardens cannot accumulate extra signals');
@@ -120,6 +124,7 @@ function verifySampleInput(consumer) {
     tap('Send a pulse');
     assert.ok(hasText('1 / 6 LIT'), 'a new round accepts input');
     root.unmount();
+    assert.equal(global.window.__REACT_GAME_DIAGNOSTICS__, undefined);
     assert.equal(canvas.count(), 0);
     assert.equal(global.window.count(), 0);
     assert.equal(frames.size, 0);

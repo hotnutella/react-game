@@ -1,6 +1,6 @@
 const path = require('node:path');
 const HtmlWebpackPlugin = require('html-webpack-plugin');
-const { readProjectConfig, BuildIdentityPlugin } = require('react-game/project');
+const { readProjectConfig, BuildIdentityPlugin, createProjectDiagnosticsHandler } = require('react-game/project');
 const config = readProjectConfig(__dirname);
 const output = path.resolve(__dirname, config.paths.output);
 const outputKey = output.toLowerCase();
@@ -32,6 +32,14 @@ module.exports = {
     hot: false,
     liveReload: true,
     client: { logging: 'warn' },
+    setupMiddlewares(middlewares) {
+      const diagnostics = createProjectDiagnosticsHandler(__dirname);
+      middlewares.unshift({
+        name: 'react-game-build-diagnostics',
+        middleware(request, response, next) { if (!diagnostics(request, response)) next(); },
+      });
+      return middlewares;
+    },
     onListening(server) {
       const address = server.server.address();
       if (process.connected && process.send) {

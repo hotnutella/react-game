@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import * as http from 'node:http';
 import { readProjectConfig } from './index';
 import { readProjectBuildState, validateCurrentBuild } from './operations';
+import { createProjectDiagnosticsHandler } from './diagnostics';
 
 export interface ProjectPreviewOptions {
   directory: string;
@@ -34,9 +35,11 @@ export async function startProjectPreview(options: ProjectPreviewOptions): Promi
   const port = options.port ?? Number(process.env.PORT || 4173);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('PORT must be an integer between 0 and 65535.');
   const buildId = initialState.buildId;
+  const diagnostics = createProjectDiagnosticsHandler(project);
   const server = http.createServer((request, response) => {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
+    if (diagnostics(request, response)) return;
     // The operation runner owns artifact validation. Its durable state prevents
     // this already-running preview from claiming a failed rebuild is current.
     try {

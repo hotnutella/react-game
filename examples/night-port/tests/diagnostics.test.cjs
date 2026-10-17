@@ -12,6 +12,7 @@ let config;
 try {
   execFileSync(process.execPath, [
     require.resolve('typescript/bin/tsc'), path.resolve(__dirname, '../src/game/diagnostics.ts'),
+    '--rootDir', path.resolve(__dirname, '../src'),
     '--outDir', compiled, '--module', 'commonjs', '--target', 'ES2020',
     '--strict', '--skipLibCheck', '--types', 'node',
   ], { cwd: path.resolve(__dirname, '..'), stdio: 'pipe' });
@@ -22,7 +23,7 @@ try {
   fs.rmSync(compiled, { recursive: true, force: true });
 }
 
-const { createDiagnosticSnapshot, installDiagnostics, publishDiagnostics } = diagnostics;
+const { createDiagnosticSnapshot } = diagnostics;
 const { GameSession, SAVE_VERSION } = persistence;
 const now = 1_000_000;
 
@@ -52,9 +53,10 @@ test('snapshot copies live state and offers explicit action payloads without sto
   const before = JSON.stringify(session.state);
   const counts = [store.reads, store.writes];
   const view = { selectedLocation: 'workshop', camera: { x: 10, y: 20, dragging: false } };
-  const snapshot = createDiagnosticSnapshot(session, now, 'build-old', view);
-  assert.equal(snapshot.projectId, config.NIGHT_PORT_CONFIG.projectId);
-  assert.equal(snapshot.buildId, 'build-old');
+  const snapshot = createDiagnosticSnapshot(session, now, view);
+  assert.equal(snapshot.contentId, config.NIGHT_PORT_CONFIG.projectId);
+  assert.equal('projectId' in snapshot, false, 'Project identity belongs to the engine diagnostic envelope.');
+  assert.equal('buildId' in snapshot, false, 'Build identity belongs to the engine diagnostic envelope.');
   assert.equal(snapshot.persistence.saveVersion, SAVE_VERSION);
   assert.equal(snapshot.jobs[0].ready, false);
   const collect = snapshot.actions.find(({ action }) => action.type === 'collectProduction');
@@ -122,7 +124,7 @@ test('alternative content reports its own identity, save and action requirements
   const content = config.WORKSHOP_CONFIG;
   const session = sessionWith(storage(), content);
   const snapshot = createDiagnosticSnapshot(session, now);
-  assert.equal(snapshot.projectId, content.projectId);
+  assert.equal(snapshot.contentId, content.projectId);
   assert.equal(snapshot.persistence.saveKey, content.saveKey);
   assert.ok(snapshot.actions.some(({ action }) => action.type === 'buyMaterials'
     && action.quantity === content.specialRecipe.materialCost));
@@ -130,60 +132,22 @@ test('alternative content reports its own identity, save and action requirements
   assert.ok(snapshot.actions.some(({ action }) => action.type === 'fulfillSpecialContract'));
 });
 
-test('installed hook exposes only live snapshots and cleanup cannot erase a newer mount', () => {
-  const target = {};
-  const first = sessionWith();
-  const removeFirst = installDiagnostics(target, first);
-  const firstApi = target.__REACT_GAME_DIAGNOSTICS__;
-  assert.deepEqual(Object.keys(firstApi), ['snapshot']);
-  assert.equal(Object.isFrozen(firstApi), true);
-  const previous = firstApi.snapshot();
-  first.dispatch({ type: 'buyMaterials', quantity: 1 }, now);
-  assert.equal(firstApi.snapshot().inventory.materials, 1);
-  assert.equal(previous.inventory.materials, 0);
-  assert.equal(Object.getOwnPropertyDescriptor(target, '__REACT_GAME_DIAGNOSTICS__').writable, false);
-  const removeSecond = installDiagnostics(target, sessionWith());
-  removeFirst();
-  assert.notEqual(target.__REACT_GAME_DIAGNOSTICS__, firstApi);
-  removeSecond();
-  assert.equal('__REACT_GAME_DIAGNOSTICS__' in target, false);
-});
-
-test('DOM bridge publishes inert snapshot data and cleanup preserves a newer bridge', () => {
-  const children = [];
-  const target = { document: {
-    body: { appendChild(node) { children.push(node); } },
-    createElement(tag) {
-      assert.equal(tag, 'script');
-      return { textContent: '', remove() {
-        const index = children.indexOf(this);
-        if (index !== -1) children.splice(index, 1);
-      } };
-    },
-  } };
+test('successive payloads observe committed changes while previous payloads stay detached', () => {
   const store = storage();
   const session = sessionWith(store);
-  const removeFirst = installDiagnostics(target, session);
-  assert.equal(children.length, 1);
-  const first = children[0];
-  assert.equal(first.id, 'react-game-diagnostics');
-  assert.equal(first.type, 'application/json');
-  assert.equal(first.hidden, true);
-  assert.equal(JSON.parse(first.textContent).inventory.materials, 0);
-  session.dispatch({ type: 'buyMaterials', quantity: 1 }, now);
+  const previous = createDiagnosticSnapshot(session, now);
+  session.dispatch({ type: 'buyMaterials', quantity: 1 }, now + 1);
   const counts = [store.reads, store.writes];
-  publishDiagnostics(target);
-  assert.equal(JSON.parse(first.textContent).inventory.materials, 1);
+  const current = createDiagnosticSnapshot(session, now + 2, {
+    selectedLocation: 'supplier', selectedRecipe: 'specialty', inspectedObject: 'supplies',
+    camera: { x: 40, y: 60, dragging: true },
+  });
+  assert.equal(current.inventory.materials, 1);
+  assert.equal(previous.inventory.materials, 0);
+  assert.equal(current.observedAt, now + 2);
+  assert.deepEqual(current.view, {
+    selectedLocation: 'supplier', selectedRecipe: 'specialty', inspectedObject: 'supplies',
+    camera: { x: 40, y: 60, dragging: true },
+  });
   assert.deepEqual([store.reads, store.writes], counts);
-  const removeSecond = installDiagnostics(target, sessionWith());
-  assert.equal(children.length, 1);
-  assert.notEqual(children[0], first);
-  removeFirst();
-  publishDiagnostics(target);
-  assert.equal(children.length, 1);
-  assert.equal(JSON.parse(children[0].textContent).inventory.materials, 0);
-  removeSecond();
-  assert.equal(children.length, 0);
-  publishDiagnostics(target);
-  assert.equal(children.length, 0, 'Publishing after unmount cannot recreate a detached bridge.');
 });

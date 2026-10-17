@@ -1,6 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readProjectConfig, PROJECT_CONFIG_FILE } from './index';
 
 export interface BuildInfo {
@@ -86,7 +86,7 @@ export function createBuildIdentity(directory: string, mode = 'production', engi
   };
 }
 
-function notify(status: 'building' | 'succeeded' | 'failed', details: { buildId?: string; error?: string } = {}): void {
+function notify(status: 'building' | 'succeeded' | 'failed', details: { buildId?: string; requestedBuildId?: string | null; attemptId?: string; error?: string } = {}): void {
   if (process.connected && process.send) process.send({ type: 'react-game:build', status, ...details }, () => {});
 }
 
@@ -95,8 +95,12 @@ export class BuildIdentityPlugin {
   apply(compiler: any): void {
     const { DefinePlugin, Compilation, sources } = compiler.webpack;
     let identity: BuildIdentity | undefined;
+    let attemptId: string | undefined;
+    let compilingAttemptId: string | undefined;
+    let requestedBuildId: string | null = null;
+    let pending = false;
+    const compilations = new WeakMap<object, { identity: BuildIdentity; attemptId: string | undefined }>();
     const clearMetadata = () => {
-      identity = undefined;
       // In-memory dev output has its own filesystem; disk output must also lose
       // success metadata immediately, even when webpack does not emit on errors.
       const filesystem = compiler.outputFileSystem;
@@ -109,18 +113,30 @@ export class BuildIdentityPlugin {
     };
     compiler.hooks.invalid.tap('BuildIdentityPlugin', () => {
       clearMetadata();
-      notify('building');
+      attemptId = randomUUID();
+      pending = true;
+      requestedBuildId = null;
+      notify('building', { attemptId, requestedBuildId });
     });
     compiler.hooks.beforeCompile.tap('BuildIdentityPlugin', () => {
       clearMetadata();
-      notify('building');
+      if (!pending) attemptId = randomUUID();
+      compilingAttemptId = attemptId;
+      pending = true;
+      requestedBuildId = null;
+      notify('building', { attemptId, requestedBuildId });
+      identity = undefined;
       identity = createBuildIdentity(compiler.context, compiler.options.mode);
+      requestedBuildId = identity.info.buildId;
+      notify('building', { attemptId, requestedBuildId });
     });
     new DefinePlugin({
       __REACT_GAME_BUILD_ID__: DefinePlugin.runtimeValue(() => JSON.stringify(identity?.info.buildId), true),
+      __REACT_GAME_PROJECT_ID__: DefinePlugin.runtimeValue(() => JSON.stringify(identity?.info.projectId), true),
     }).apply(compiler);
     compiler.hooks.thisCompilation.tap('BuildIdentityPlugin', (compilation: any) => {
       const current = identity!;
+      compilations.set(compilation, { identity: current, attemptId: compilingAttemptId });
       for (const filename of current.files) compilation.fileDependencies.add(filename);
       for (const directory of current.directories) compilation.contextDependencies.add(directory);
       compilation.hooks.processAssets.tap({
@@ -130,14 +146,21 @@ export class BuildIdentityPlugin {
       });
     });
     compiler.hooks.done.tap('BuildIdentityPlugin', (stats: any) => {
+      const completed = compilations.get(stats.compilation);
+      // A watcher may invalidate while the preceding compilation is finishing.
+      // That obsolete result must not overwrite the new attempt's state.
+      if (!completed || completed.attemptId !== attemptId) return;
+      pending = false;
       if (stats.hasErrors()) {
         clearMetadata();
-        notify('failed', { error: stats.toString({ all: false, errors: true }) });
-      } else if (identity) notify('succeeded', { buildId: identity.info.buildId });
+        notify('failed', { attemptId, requestedBuildId, error: stats.toString({ all: false, errors: true }) });
+      } else notify('succeeded', { attemptId, requestedBuildId, buildId: completed.identity.info.buildId });
     });
     compiler.hooks.failed.tap('BuildIdentityPlugin', (error: Error) => {
+      if (compilingAttemptId !== attemptId) return;
       clearMetadata();
-      notify('failed', { error: error.message });
+      pending = false;
+      notify('failed', { attemptId, requestedBuildId, error: error.message });
     });
   }
 }
