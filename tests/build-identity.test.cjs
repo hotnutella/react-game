@@ -6,6 +6,7 @@ const path = require('node:path');
 const packagePath = require.resolve(process.env.REACT_GAME_PACKAGE || '../dist');
 const packageRoot = path.resolve(path.dirname(packagePath), '..');
 const { createBuildIdentity, BuildIdentityPlugin } = require(path.join(packageRoot, 'project'));
+const { createDiagnosticHost } = require(path.join(packageRoot, 'dist/diagnostics'));
 const version = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8')).version;
 
 function fixture(t) {
@@ -94,6 +95,7 @@ test('watch rebuilds refresh runtime identity and remove successful metadata aft
           // A failed completion must still invalidate metadata, even if obsolete.
           if (stats.hasErrors()) {
             assert.equal(fs.existsSync(path.join(root, 'dist/build-info.json')), false, 'Failed builds cannot retain success metadata.');
+            assert.equal(fs.existsSync(path.join(root, 'dist/__react_game__/build-state.json')), false, 'Failed builds cannot retain static success status.');
           }
           if (entry.originalSource().source().toString() !== requestedSource) return;
           if (step === 3) {
@@ -106,6 +108,10 @@ test('watch rebuilds refresh runtime identity and remove successful metadata aft
           assert.equal(stats.hasErrors(), false, stats.toString({ all: false, errors: true }));
           const info = JSON.parse(fs.readFileSync(path.join(root, 'dist/build-info.json'), 'utf8'));
           assert.deepEqual(info, createBuildIdentity(root, 'development').info);
+          const state = JSON.parse(fs.readFileSync(path.join(root, 'dist/__react_game__/build-state.json'), 'utf8'));
+          assert.equal(state.status, 'succeeded');
+          assert.equal(state.requestedBuildId, info.buildId);
+          assert.equal(state.lastSuccessfulBuildId, info.buildId);
           assert.ok(fs.readFileSync(path.join(root, 'dist/game.js'), 'utf8').includes(info.buildId));
           assert.equal(ids.has(info.buildId), false);
           ids.add(info.buildId);
@@ -124,6 +130,55 @@ test('watch rebuilds refresh runtime identity and remove successful metadata aft
     clearTimeout(timeout);
     if (watcher) await new Promise(resolve => watcher.close(resolve));
     await new Promise(resolve => compiler.close(resolve));
+  }
+});
+
+test('immutable diagnostic assets work at root and nested static paths without a tooling endpoint', async t => {
+  const root = fixture(t);
+  const webpack = require('webpack');
+  const build = async () => {
+    const compiler = webpack({
+      context: root, mode: 'production', devtool: false, entry: './src/main.js',
+      output: { path: path.join(root, 'dist'), filename: 'game.js' }, plugins: [new BuildIdentityPlugin()],
+    });
+    try {
+      await new Promise((resolve, reject) => compiler.run((error, stats) => {
+        if (error || stats.hasErrors()) reject(error || new Error(stats.toString({ all: false, errors: true })));
+        else resolve();
+      }));
+    } finally { await new Promise(resolve => compiler.close(resolve)); }
+    return fs.readFileSync(path.join(root, 'dist/__react_game__/build-state.json'));
+  };
+  const original = await build();
+  assert.deepEqual(await build(), original, 'Repeated builds emit byte-identical static status.');
+  const info = JSON.parse(fs.readFileSync(path.join(root, 'dist/build-info.json'), 'utf8'));
+  assert.deepEqual(JSON.parse(original), {
+    protocolVersion: 1, projectId: 'identity-game', status: 'succeeded',
+    requestedBuildId: info.buildId, lastSuccessfulBuildId: info.buildId, attemptId: null, error: null,
+  });
+  for (const mount of ['/', '/games/identity-game/']) {
+    const requests = [];
+    const location = { href: `https://static.example${mount}index.html?session=1` };
+    const target = { location, fetch: async url => {
+      requests.push(url);
+      const pathname = new URL(url).pathname;
+      assert.ok(pathname.startsWith(mount));
+      const content = fs.readFileSync(path.join(root, 'dist', pathname.slice(mount.length)), 'utf8');
+      return { ok: true, status: 200, json: async () => JSON.parse(content) };
+    } };
+    const host = createDiagnosticHost({ projectId: 'identity-game', buildId: info.buildId, target,
+      buildStatusUrl: './__react_game__/build-state.json' });
+    try {
+      await new Promise(resolve => setImmediate(resolve));
+      const state = host.api.snapshot().build;
+      assert.deepEqual(requests, [`https://static.example${mount}__react_game__/build-state.json`]);
+      assert.equal(state.connection, 'connected');
+      assert.equal(state.status, 'succeeded');
+      assert.equal(state.requestedBuildId, info.buildId);
+      assert.equal(state.lastSuccessfulBuildId, info.buildId);
+      assert.equal(state.displayedBuildId, info.buildId);
+      assert.equal(state.error, null);
+    } finally { host.dispose(); }
   }
 });
 

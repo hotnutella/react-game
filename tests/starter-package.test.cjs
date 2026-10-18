@@ -204,7 +204,9 @@ test('the packed public CLI creates a portable typed starter with working Canvas
 
   fs.writeFileSync(path.join(consumer, 'project-api.ts'), `
 import { createProject, readProjectConfig, validateProjectConfig, PROJECT_CONFIG_FILE,
-  runProjectOperation, startProjectOperation, createBuildIdentity, BuildIdentityPlugin } from 'react-game/project';
+  runProjectOperation, startProjectOperation, createBuildIdentity, BuildIdentityPlugin,
+  exportProject, readExportArtifact, createProjectHandoff, verifyProjectHandoff,
+  prepareFlyRelease, readFlyRelease, publishFlyRelease, rollbackFlyRelease, getFlyReleaseStatus } from 'react-game/project';
 const result = createProject({ directory: './other-game', id: 'other-game', enginePackage: './engine.tgz' });
 const filename: string = PROJECT_CONFIG_FILE;
 const entry: string = result.config.paths.entry;
@@ -220,6 +222,19 @@ running.ready.then(result => result.status);
 running.stop();
 const identity: string = createBuildIdentity('.').info.buildId;
 new BuildIdentityPlugin();
+const artifact = exportProject({ directory: '.', destination: '../export' });
+const artifactId: string = readExportArtifact(artifact.directory).manifest.artifactId;
+const handoff = createProjectHandoff({ directory: '.', destination: '../source' });
+const sourceId: string = verifyProjectHandoff(handoff.directory).sourceDigest;
+const release = prepareFlyRelease({ artifactDirectory: artifact.directory, destination: '../release', app: 'sample-game', region: 'mad' });
+const releaseId: string = readFlyRelease(release.directory).plan.releaseId;
+publishFlyRelease({ directory: release.directory, historyDirectory: '../history', operation: 'update' });
+rollbackFlyRelease({ historyDirectory: '../history', releaseId });
+getFlyReleaseStatus({ historyDirectory: '../history' }).then(result => result.status);
+// @ts-expect-error Release adapters require an explicit target application.
+prepareFlyRelease({ artifactDirectory: '../export', destination: '../release', region: 'mad' });
+// @ts-expect-error Source paths and artifact paths are separate contracts.
+exportProject({ directory: '.', destination: '../export', publish: true });
 // @ts-expect-error Deployment is not a supported build operation.
 runProjectOperation('.', 'deploy');
 // @ts-expect-error Build is finite and does not create a long-running handle.
@@ -293,6 +308,12 @@ module.exports = config;
   assert.ok(bundle && fs.statSync(path.join(outputDirectory, bundle)).size > 0);
   assert.ok(html.includes(bundle));
   assert.doesNotMatch(html, /src=["']\//, 'the emitted bundle URL must support subdirectory hosting');
+  const buildInfo = JSON.parse(fs.readFileSync(path.join(outputDirectory, 'build-info.json'), 'utf8'));
+  const staticState = JSON.parse(fs.readFileSync(path.join(outputDirectory, '__react_game__/build-state.json'), 'utf8'));
+  assert.equal(staticState.status, 'succeeded');
+  assert.equal(staticState.requestedBuildId, buildInfo.buildId);
+  assert.ok(fs.readFileSync(path.join(outputDirectory, bundle), 'utf8').includes('./__react_game__/build-state.json'),
+    'Generated consumers must use the portable relative status asset.');
   for (const asset of ['garden.svg', 'flower.svg']) {
     assert.deepEqual(fs.readFileSync(path.join(outputDirectory, 'assets', asset)),
       fs.readFileSync(path.join(consumer, config.paths.assets, 'assets', asset)));

@@ -2,6 +2,10 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { readProjectConfig, PROJECT_CONFIG_FILE } from './index';
+import type { ProjectBuildDiagnostic } from './diagnostics';
+
+/** Relative public JSON asset shared by static exports and the local status endpoint. */
+export const PROJECT_BUILD_STATE_ASSET = '__react_game__/build-state.json';
 
 export interface BuildInfo {
   buildId: string;
@@ -104,10 +108,11 @@ export class BuildIdentityPlugin {
       // In-memory dev output has its own filesystem; disk output must also lose
       // success metadata immediately, even when webpack does not emit on errors.
       const filesystem = compiler.outputFileSystem;
-      const filename = path.join(compiler.options.output.path, 'build-info.json');
       if (typeof filesystem?.unlinkSync === 'function') {
-        try { filesystem.unlinkSync(filename); } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        for (const name of ['build-info.json', PROJECT_BUILD_STATE_ASSET]) {
+          try { filesystem.unlinkSync(path.join(compiler.options.output.path, name)); } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+          }
         }
       }
     };
@@ -143,6 +148,14 @@ export class BuildIdentityPlugin {
         name: 'BuildIdentityPlugin', stage: Compilation.PROCESS_ASSETS_STAGE_ADDITIONAL,
       }, () => {
         compilation.emitAsset('build-info.json', new sources.RawSource(JSON.stringify(current.info, null, 2) + '\n'));
+        const diagnostic: ProjectBuildDiagnostic = {
+          protocolVersion: 1, projectId: current.info.projectId, status: 'succeeded',
+          requestedBuildId: current.info.buildId, lastSuccessfulBuildId: current.info.buildId,
+          attemptId: null, error: null,
+        };
+        // A plain static host can serve the same protocol without a tooling server.
+        // No compilation timestamp or random attempt ID changes immutable bytes.
+        compilation.emitAsset(PROJECT_BUILD_STATE_ASSET, new sources.RawSource(JSON.stringify(diagnostic, null, 2) + '\n'));
       });
     });
     compiler.hooks.done.tap('BuildIdentityPlugin', (stats: any) => {

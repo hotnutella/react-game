@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import { IncomingMessage, ServerResponse } from 'node:http';
 import { readProjectConfig } from './index';
 import { readProjectBuildState } from './operations';
+import { PROJECT_BUILD_STATE_ASSET } from './build';
 
 export const PROJECT_BUILD_STATE_ENDPOINT = '/__react_game__/build-state';
 
@@ -26,7 +27,7 @@ export function createProjectDiagnosticsHandler(directory: string): (request: In
     let pathname: string;
     try { pathname = new URL(request.url || '/', 'http://localhost').pathname; }
     catch { return false; }
-    if (pathname !== PROJECT_BUILD_STATE_ENDPOINT) return false;
+    if (pathname !== PROJECT_BUILD_STATE_ENDPOINT && pathname !== '/' + PROJECT_BUILD_STATE_ASSET) return false;
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     if (request.method !== 'GET' && request.method !== 'HEAD') {

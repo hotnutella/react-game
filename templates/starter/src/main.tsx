@@ -35,7 +35,7 @@ function mount() {
   root = render(screen(), canvas, { diagnostics: {
     projectId: __REACT_GAME_PROJECT_ID__,
     buildId: __REACT_GAME_BUILD_ID__,
-    buildStatusUrl: '/__react_game__/build-state',
+    buildStatusUrl: './__react_game__/build-state.json',
     performance: true,
   } });
   window.addEventListener('resize', resize);

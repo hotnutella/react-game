@@ -288,3 +288,7 @@ export * from './build';
 export * from './operations';
 export * from './preview';
 export * from './diagnostics';
+
+export * from './export';
+export * from './handoff';
+export * from './release';

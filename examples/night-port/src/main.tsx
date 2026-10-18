@@ -32,7 +32,7 @@ function mount() {
   root = render(screen(), canvas, {
     autoLayers: false,
     diagnostics: {
-      projectId: 'night-port', buildId: BUILD_ID, buildStatusUrl: '/__react_game__/build-state',
+      projectId: 'night-port', buildId: BUILD_ID, buildStatusUrl: './__react_game__/build-state.json',
       performance: { sampleCapacity: 300 },
     },
   });

@@ -157,6 +157,8 @@ test('diagnostic HTTP handler exposes only sanitized build identity and accepts 
   assert.equal(diagnostic.requestedBuildId, built.buildId);
   assert.equal(diagnostic.lastSuccessfulBuildId, built.buildId);
   assert.equal(diagnostic.error, null);
+  assert.deepEqual(JSON.parse(request('/__react_game__/build-state.json?poll=1').body), diagnostic,
+    'The relative static asset route must retain live tooling status when served locally.');
   assert.equal(request(undefined, 'HEAD').body, '');
   const stateFile = path.join(f.directory, '.react-game/build-state.json');
   const saved = fs.readFileSync(stateFile, 'utf8');
@@ -171,6 +173,8 @@ test('diagnostic HTTP handler exposes only sanitized build identity and accepts 
   assert.equal(exposed.attemptId, null);
   assert.equal(exposed.lastSuccessfulBuildId, built.buildId);
   assert.equal(exposed.error, 'The latest project build failed.');
+  assert.deepEqual(JSON.parse(request('/__react_game__/build-state.json').body), exposed,
+    'An old static success asset must never hide a failed build in tooling preview.');
   assert.equal(failed.body.includes(f.directory), false);
   assert.equal(failed.body.includes('secret'), false);
   fs.writeFileSync(stateFile, '{');

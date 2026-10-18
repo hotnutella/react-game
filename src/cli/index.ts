@@ -5,12 +5,51 @@ import * as fs from 'fs';
 import {
   createProject, CreateProjectOptions, runProjectOperation, startProjectOperation,
   ProjectOperationResult,
+  exportProject, readExportArtifact, createProjectHandoff, verifyProjectHandoff,
+  prepareFlyRelease, publishFlyRelease, rollbackFlyRelease, getFlyReleaseStatus,
 } from '../project';
 
 const { generateConsolidatedTypes, parseManifestArgs } = require('./generate-consolidated-types');
 const { watchManifestsFolder } = require('./watch-manifests');
 
 const commands: Record<string, { description: string; usage: string; example: string }> = {
+  export: {
+    description: 'Export the verified production build as a portable web directory and ZIP',
+    usage: 'react-game export <project> <destination>',
+    example: 'react-game export . ../night-port-export',
+  },
+  'verify-export': {
+    description: 'Verify an exported artifact without project or engine sources',
+    usage: 'react-game verify-export <artifact>', example: 'react-game verify-export ../night-port-export',
+  },
+  handoff: {
+    description: 'Create a checked source handoff with locked dependencies',
+    usage: 'react-game handoff <project> <destination>', example: 'react-game handoff . ../night-port-source',
+  },
+  'verify-handoff': {
+    description: 'Verify the source handoff inventory before installation',
+    usage: 'react-game verify-handoff <directory>', example: 'react-game verify-handoff ../night-port-source',
+  },
+  'release-prepare': {
+    description: 'Prepare a Fly.io container context from a checked export; no network activity',
+    usage: 'react-game release-prepare <artifact> <destination> --app <name> --region <region>',
+    example: 'react-game release-prepare ../night-port-export ../night-port-release --app my-game --region mad',
+  },
+  ...Object.fromEntries(['publish', 'update'].map(name => [`release-${name}`, {
+    description: `${name === 'publish' ? 'Publish' : 'Update'} a prepared release to its selected Fly.io application`,
+    usage: `react-game release-${name} <prepared-release> --history <directory>`,
+    example: `react-game release-${name} ../night-port-release --history ../night-port-history`,
+  }])),
+  'release-status': {
+    description: 'Check the live release against every recorded artifact file',
+    usage: 'react-game release-status --history <directory>',
+    example: 'react-game release-status --history ../night-port-history',
+  },
+  'release-rollback': {
+    description: 'Restore a recorded immutable Fly.io image without changing project source',
+    usage: 'react-game release-rollback <release-id> --history <directory>',
+    example: 'react-game release-rollback <release-id> --history ../night-port-history',
+  },
   ...Object.fromEntries(['dev', 'check', 'build', 'preview'].map(name => [name, {
     description: `Run the configured project ${name} operation`,
     usage: `react-game ${name} [directory] [--json]${['dev', 'preview'].includes(name) ? ' [--port <0-65535>]' : ''}`,
@@ -37,6 +76,41 @@ const commands: Record<string, { description: string; usage: string; example: st
     example: 'react-game init-manifests public/manifests'
   }
 };
+
+async function artifactOperation(command: string, args: string[]) {
+  if (args.length === 1 && ['--help', '-h'].includes(args[0])) { console.log(commands[command].usage); return; }
+  const positional: string[] = [];
+  const flags: Record<string, string> = {};
+  const allowed = command === 'release-prepare' ? ['--app', '--region'] : command.startsWith('release-') ? ['--history'] : [];
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
+    if (!arg.startsWith('-')) { positional.push(arg); continue; }
+    if (!allowed.includes(arg) || flags[arg] !== undefined) throw new Error(`Unknown or duplicate option: ${arg}`);
+    const value = args[++index];
+    if (!value || value.startsWith('-')) throw new Error(`Value required for ${arg}`);
+    flags[arg] = value;
+  }
+  const count = ['export', 'handoff', 'release-prepare'].includes(command) ? 2 : command === 'release-status' ? 0 : 1;
+  if (positional.length !== count || allowed.some(flag => !flags[flag])) throw new Error('Required arguments are missing or unexpected arguments were supplied');
+  let result: unknown;
+  const options = { historyDirectory: flags['--history'], onOutput: (text: string) => process.stderr.write(text) };
+  switch (command) {
+    case 'export': result = exportProject({ directory: positional[0], destination: positional[1] }); break;
+    case 'verify-export': result = readExportArtifact(positional[0]).manifest; break;
+    case 'handoff': result = createProjectHandoff({ directory: positional[0], destination: positional[1] }); break;
+    case 'verify-handoff': result = verifyProjectHandoff(positional[0]); break;
+    case 'release-prepare': result = prepareFlyRelease({ artifactDirectory: positional[0], destination: positional[1], app: flags['--app'], region: flags['--region'] }); break;
+    case 'release-publish':
+    case 'release-update': result = await publishFlyRelease({ ...options, directory: positional[0], operation: command === 'release-publish' ? 'publish' : 'update' }); break;
+    case 'release-rollback': result = await rollbackFlyRelease({ ...options, releaseId: positional[0] }); break;
+    case 'release-status': {
+      const status = await getFlyReleaseStatus(options); result = status;
+      if (status.status === 'mismatch') process.exitCode = 1;
+      break;
+    }
+  }
+  console.log(JSON.stringify(result, null, 2));
+}
 
 async function projectOperation(command: 'dev' | 'check' | 'build' | 'preview', args: string[]) {
   if (args.length === 1 && ['--help', '-h'].includes(args[0])) {
@@ -194,6 +268,10 @@ async function main() {
   }
 
   try {
+    if (['export', 'verify-export', 'handoff', 'verify-handoff'].includes(command) || command.startsWith('release-')) {
+      await artifactOperation(command, args);
+      return;
+    }
     if (command === 'dev' || command === 'check' || command === 'build' || command === 'preview') {
       await projectOperation(command, args);
       return;
