@@ -3,7 +3,7 @@ const { test } = require('node:test');
 const path = require('node:path');
 const packagePath = require.resolve(process.env.REACT_GAME_PACKAGE || '../dist');
 const React = require('node:module').createRequire(packagePath)('react');
-const { render, Scene, useManifest, withManifestProvider, GameReconciler } = require(packagePath);
+const { render, Scene, Sprite, useManifest, useImagePreload, withManifestProvider, GameReconciler } = require(packagePath);
 const { ManifestManager } = require(path.join(path.dirname(packagePath), 'manifest'));
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -349,6 +349,78 @@ test('cleanup during image preload prevents late completion from restoring state
   await loading;
   assert.equal(manager.getState(manifestURL), null);
   assert.deepEqual(updates, []);
+});
+
+test('manifest required image failures are explicit at full progress and do not count as loaded assets', async t => {
+  const h = harness(t);
+  const manifestURL = 'https://game.example/required.json';
+  h.route(manifestURL, { textures: { good: './good.svg', missing: './missing.svg' } });
+  let state;
+  h.mount(probeScene(manifestURL, next => { state = next; }));
+  await settle();
+  h.images[0].onload();
+  await settle();
+  h.images[1].onerror();
+  await settle();
+  assert.equal(state.loading, false);
+  assert.match(state.error.message, /required.*https:\/\/game.example\/missing.svg/);
+  assert.deepEqual(state.assets, { good: 'https://game.example/good.svg' });
+  assert.deepEqual(state.progress, { loaded: 1, total: 2, percentage: 100 });
+});
+
+test('manifest aliases, public preload and sprites share one root resource and recover after a shared retry', async t => {
+  const h = harness(t);
+  const manifestURL = 'https://game.example/shared.json';
+  const imageURL = 'https://game.example/shared.svg';
+  h.route(manifestURL, { textures: { first: imageURL, second: imageURL } });
+  let manifest, preload;
+  function ResourceProbe() {
+    preload = useImagePreload([{ url: imageURL }]);
+    return null;
+  }
+  const root = h.mount(React.createElement(Scene, null,
+    React.createElement(Probe, { manifestPath: manifestURL, observe: next => { manifest = next; } }),
+    React.createElement(ResourceProbe),
+    React.createElement(Sprite, { texture: imageURL, width: 20, height: 20 })));
+  await settle();
+  assert.equal(h.images.length, 1, 'legacy preloading must use the same image request as public resources and Sprite');
+  assert.equal(root.resources.getCounts().owners, 3, 'manifest aliases share one manifest owner');
+  const warn = console.warn;
+  try { console.warn = () => {}; h.images[0].onerror(); await settle(); }
+  finally { console.warn = warn; }
+  assert.equal(preload.status, 'error');
+  assert.equal(manifest.loading, false);
+  assert.ok(manifest.error);
+  assert.deepEqual(manifest.progress, { loaded: 0, total: 2, percentage: 100 });
+  preload.retry();
+  await settle();
+  assert.equal(h.images.length, 2);
+  assert.equal(manifest.loading, true);
+  assert.equal(manifest.error, null);
+  h.images[1].onload();
+  await settle();
+  assert.equal(preload.status, 'ready');
+  assert.equal(manifest.error, null);
+  assert.deepEqual(manifest.assets, { first: imageURL, second: imageURL });
+  assert.deepEqual(manifest.progress, { loaded: 2, total: 2, percentage: 100 });
+  h.update(root, React.createElement(Scene, { key: 'replacement' }));
+  assert.deepEqual(root.resources.getCounts(), { ready: 0, pending: 0, failed: 0, total: 0, owners: 0 });
+});
+
+test('removing a manifest provider cancels its pending image and lets load callers settle', async t => {
+  const h = harness(t);
+  const manifestURL = 'https://game.example/pending.json';
+  h.route(manifestURL, { textures: { pending: './pending.svg' } });
+  const manager = h.manager();
+  const loading = manager.loadManifest(manifestURL);
+  await settle();
+  const image = h.images[0];
+  manager.cleanup();
+  await loading;
+  assert.equal(image.onload, null);
+  assert.equal(image.onerror, null);
+  assert.equal(image.src, '');
+  assert.equal(manager.getState(manifestURL), null);
 });
 
 for (const [label, response, expected] of [

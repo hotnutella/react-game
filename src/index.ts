@@ -1,6 +1,8 @@
 import React from 'react';
 import { GameReconciler, setCurrentAdapter } from './reconciler';
 import { CanvasAdapter } from './adapters/CanvasAdapter';
+import { ResourceProvider } from './resources/context';
+import type { ImageResourceManager } from './resources/ImageResourceManager';
 import type { UpdateCallback } from './components/Core/Game';
 import { Game, GameLoopContext } from './components';
 import { Layer, DEFAULT_LAYERS, type LayerType, type LayerProps } from './components/Core/Layer';
@@ -24,6 +26,12 @@ export type { DiagnosticObjectInput, DiagnosticObjectDetails, DiagnosticObjectSn
   DiagnosticObjectSource } from './diagnostics';
 export type { DiagnosticPerformanceOptions, DiagnosticFrameSample, DiagnosticTimingStats,
   DiagnosticResourceCounts, DiagnosticPerformanceSnapshot } from './diagnostics';
+
+export { ImageResourceManager } from './resources/ImageResourceManager';
+export type { ImageResourceHandle, ImageResourceSnapshot, ImageResourceStatus, ImageResourceManagerOptions,
+  ImageResourceCounts, ImagePreloadRequest, ImagePreloadHandle, ImagePreloadSnapshot, ImagePreloadResourceSnapshot } from './resources/ImageResourceManager';
+export { useImageResources, useImagePreload } from './resources/context';
+export type { ImagePreloadState } from './resources/context';
 
 // Adapters
 export { CanvasAdapter } from './adapters/CanvasAdapter';
@@ -49,6 +57,8 @@ export interface RenderOptions {
 }
 
 export interface RenderRoot {
+  /** Root-owned images shared by Sprite and preload consumers; disposed on unmount. */
+  readonly resources: ImageResourceManager;
   readonly diagnostics?: DiagnosticApi;
   /** Update the mounted React tree without restarting the game loop. */
   update(element: React.ReactElement): void;
@@ -186,6 +196,7 @@ export function render(
   );
 
   const root: RenderRoot = {
+    resources: adapter.resources,
     ...(diagnostics ? { diagnostics: diagnostics.api } : {}),
     update(nextElement) {
       if (!mounted) throw new Error('Cannot update an unmounted ReactGame root.');
@@ -198,7 +209,8 @@ export function render(
         GameReconciler.updateContainer(
           React.createElement(DiagnosticProvider, { host: diagnostics },
             React.createElement(CameraProvider, { controller: camera },
-              React.createElement(GameLoopContext.Provider, { value: context }, game))),
+              React.createElement(ResourceProvider, { manager: adapter.resources },
+                React.createElement(GameLoopContext.Provider, { value: context }, game)))),
           container, null, null
         );
       } catch (error) {

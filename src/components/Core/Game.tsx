@@ -2,6 +2,8 @@ import React, { useEffect, useLayoutEffect, useRef, useCallback, useContext, use
 import { GameReconciler, setCurrentAdapter } from '../../reconciler';
 import { CanvasAdapter } from '../../adapters/CanvasAdapter';
 import type { RenderAdapter } from '../../adapters';
+import { ResourceProvider } from '../../resources/context';
+import type { ImageResourceManager } from '../../resources/ImageResourceManager';
 import { Layer, DEFAULT_LAYERS, type LayerType, type LayerProps } from './Layer';
 import { CameraProvider, useCamera, useCameraController } from '../../camera';
 
@@ -86,6 +88,7 @@ function CanvasGame({ width, height, children, adapter, onMount, debug, layers,
   const camera = useCameraController();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<any>(null);
+  const resourceRef = useRef<ImageResourceManager | null>(null);
   const callbacks = useRef(new Set<UpdateCallback>());
   const deltaTime = useRef(0);
   const mountCallback = useRef(onMount);
@@ -102,6 +105,7 @@ function CanvasGame({ width, height, children, adapter, onMount, debug, layers,
     const renderer = adapter ?? new CanvasAdapter();
     renderer.initialize(canvas, width, height);
     setCurrentAdapter(renderer);
+    resourceRef.current = renderer.resources ?? null;
     const syncCamera = () => renderer.setCamera?.(camera.getSnapshot());
     renderer.setCameraController?.(camera);
     const stopCamera = renderer.setCameraController ? () => {} : camera.subscribe(syncCamera);
@@ -131,6 +135,7 @@ function CanvasGame({ width, height, children, adapter, onMount, debug, layers,
       GameReconciler.updateContainer(null, container, null, null);
       GameReconciler.flushPassiveEffects();
       containerRef.current = null;
+      resourceRef.current = null;
       callbacks.current.clear();
       stopCamera();
       renderer.destroy();
@@ -147,11 +152,13 @@ function CanvasGame({ width, height, children, adapter, onMount, debug, layers,
     }
     GameReconciler.updateContainer(
       <CameraProvider controller={camera}>
-        <GameLoopContext.Provider value={context}>
-          <CameraConfiguration width={width} height={height} worldWidth={worldWidth} worldHeight={worldHeight}
-            cameraX={cameraX} cameraY={cameraY}>{null}</CameraConfiguration>
-          {React.createElement('game', { width, height }, createLayers(children, debug, layers))}
-        </GameLoopContext.Provider>
+        <ResourceProvider manager={resourceRef.current}>
+          <GameLoopContext.Provider value={context}>
+            <CameraConfiguration width={width} height={height} worldWidth={worldWidth} worldHeight={worldHeight}
+              cameraX={cameraX} cameraY={cameraY}>{null}</CameraConfiguration>
+            {React.createElement('game', { width, height }, createLayers(children, debug, layers))}
+          </GameLoopContext.Provider>
+        </ResourceProvider>
       </CameraProvider>, container, null, null);
   }, [adapter, camera, children, width, height, worldWidth, worldHeight, cameraX, cameraY, debug, layers, context]);
 

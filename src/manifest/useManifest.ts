@@ -7,8 +7,10 @@ export interface ManifestState<TAssets = Record<string, string>> {
   loading: boolean;
   error: Error | null;
   progress: {
+    /** Successfully loaded texture keys; failed required images are excluded. */
     loaded: number;
     total: number;
+    /** Percentage of settled keys, including failures; inspect error for readiness. */
     percentage: number;
   };
 }

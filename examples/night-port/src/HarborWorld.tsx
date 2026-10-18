@@ -1,18 +1,6 @@
 import { Button, Panel, Sprite, Text } from 'react-game';
-import harbor from './assets/harbor-world.png';
-import materialCrate from './assets/world/material-crate.svg';
-import cargoCrate from './assets/world/cargo-crate.svg';
-import lantern from './assets/world/signal-lantern.svg';
-import packingBench from './assets/world/packing-bench.png';
-import benchSite from './assets/world/bench-site.svg';
-import toolRack from './assets/world/tool-rack.svg';
-import courierPost from './assets/world/courier-post.svg';
-import smoke from './assets/world/smoke.svg';
-import workLight from './assets/world/work-light.svg';
-import ripple from './assets/world/ripple.svg';
-import deliveryBoat from './assets/world/delivery-boat.svg';
-import spark from './assets/world/spark.svg';
-import gull from './assets/world/gull.svg';
+import { harbor, materialCrate, cargoCrate, lantern, packingBench, benchSite, toolRack,
+  courierPost, smoke, workLight, ripple, deliveryBoat, spark, gull } from './harbor-assets';
 import { type GameContent, type GameAction, type GameState, type ProductionJob } from './game';
 import { WORLD_TARGETS, type HarborLocation, type ScreenLayout, type WorldEvents, type WorldTarget } from './layout';
 import { clamp, CrewMember, ease, pathPosition } from './HarborEffects';
@@ -184,7 +172,7 @@ export function HarborWorld({ content, layout, state, benchJobs, now, selected, 
       const flight = ((now + index * 3600) % 32_000) / 32_000;
       const gullX = -180 + flight * 1980;
       const gullY = 148 + Math.sin(flight * Math.PI * 2) * 46 + index * 22;
-      return <Sprite key={`gull-${index}`} texture={gull} x={px(gullX)} y={py(gullY)}
+      return <Sprite key={`gull-${index}`} texture={gull} textureFailure="hidden" x={px(gullX)} y={py(gullY)}
         width={32 * scale} height={(10 + Math.abs(Math.sin(now / 230 + index)) * 9) * scale}
         rotation={Math.sin(now / 1500 + index) * 6} alpha={0.38} />;
     })}

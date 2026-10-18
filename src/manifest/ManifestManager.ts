@@ -1,4 +1,5 @@
 import type { ManifestState, Manifest } from './useManifest';
+import { ImageResourceManager, type ImagePreloadHandle } from '../resources/ImageResourceManager';
 
 type StateUpdater = (state: ManifestState) => void;
 
@@ -6,7 +7,11 @@ export class ManifestManager {
   private manifests = new Map<string, ManifestState>();
   private subscribers = new Map<string, Set<StateUpdater>>();
   private loadingPromises = new Map<string, Promise<void>>();
+  private groups = new Map<string, ImagePreloadHandle>();
+  private pendingCompletions = new Set<() => void>();
   private generation = 0;
+
+  constructor(private readonly resources = new ImageResourceManager()) {}
 
   getState(manifestPath: string): ManifestState | null {
     return this.manifests.get(manifestPath) || null;
@@ -129,68 +134,43 @@ export class ManifestManager {
         return;
       }
 
-      const assets: Record<string, string> = Object.create(null);
-      let loaded = 0;
-
-      // Update progress with initial state
-      const progressState: ManifestState = {
-        assets: {},
-        loading: true,
-        error: null,
-        progress: { loaded: 0, total, percentage: 0 }
-      };
-      publish(progressState);
-
-      // Load all textures in parallel
-      const loadPromises = textureEntries.map(async ([key, texturePath]) => {
-        try {
-          // Preload the image to ensure it's cached
-          await this.preloadImage(texturePath);
-          if (generation !== this.generation) return;
-          assets[key] = texturePath;
-          
-          loaded++;
-          const percentage = Math.round((loaded / total) * 100);
-          
-          // Update progress
-          const updatedState: ManifestState = {
-            assets: { ...assets },
-            loading: loaded < total,
-            error: null,
-            progress: { loaded, total, percentage }
-          };
-          
-          publish(updatedState);
-          
-        } catch (error) {
-          if (generation !== this.generation) return;
-          console.warn(`Failed to load texture "${key}" from "${texturePath}":`, error);
-          // Continue loading other assets even if one fails
-          loaded++;
-          const percentage = Math.round((loaded / total) * 100);
-          
-          const updatedState: ManifestState = {
-            assets: { ...assets },
-            loading: loaded < total,
-            error: null, // Don't fail entire manifest for one asset
-            progress: { loaded, total, percentage }
-          };
-          
-          publish(updatedState);
-        }
+      // Manifest strings are required assets. Their retained group shares the root's
+      // image attempts with Sprites and releases them when this provider is removed.
+      const group = this.resources.preloadImages(textureEntries.map(([, url]) => ({ url })));
+      this.groups.set(manifestPath, group);
+      await new Promise<void>(resolve => {
+        let completed = false;
+        const complete = () => {
+          if (completed) return;
+          completed = true;
+          this.pendingCompletions.delete(complete);
+          resolve();
+        };
+        this.pendingCompletions.add(complete);
+        const synchronize = () => {
+          if (generation !== this.generation) { complete(); return; }
+          const snapshot = group.getSnapshot();
+          if (snapshot.status === 'released') { complete(); return; }
+          const resources = new Map(snapshot.resources.map(resource => [resource.url, resource]));
+          const assets: Record<string, string> = Object.create(null);
+          let loaded = 0;
+          let settled = 0;
+          for (const [key, url] of textureEntries) {
+            const resource = resources.get(url)!;
+            if (resource.status === 'ready') { assets[key] = url; loaded++; }
+            if (resource.status === 'ready' || resource.status === 'error') settled++;
+          }
+          const errors = snapshot.resources.filter(resource => resource.status === 'error');
+          publish({ assets: { ...assets }, loading: snapshot.status === 'loading',
+            error: errors.length ? new Error(`Failed to load required manifest images: ${errors.map(resource => resource.url).join(', ')}`) : null,
+            progress: { loaded, total, percentage: Math.round((settled / total) * 100) } });
+          if (snapshot.status !== 'loading') complete();
+        };
+        // Keep observing after initial settlement: a shared public resource retry
+        // also updates this legacy manifest consumer and its readiness policy.
+        group.subscribe(synchronize);
+        synchronize();
       });
-
-      await Promise.all(loadPromises);
-
-      // Final state - loading complete
-      const finalState: ManifestState = {
-        assets: { ...assets },
-        loading: false,
-        error: null,
-        progress: { loaded, total, percentage: 100 }
-      };
-      
-      publish(finalState);
 
     } catch (error) {
       const errorState: ManifestState = {
@@ -204,18 +184,12 @@ export class ManifestManager {
     }
   }
 
-  private async preloadImage(src: string): Promise<HTMLImageElement> {
-    return new Promise((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => resolve(img);
-      img.onerror = () => reject(new Error(`Failed to load image: ${src}`));
-      img.src = src;
-    });
-  }
-
   // Cleanup method for when manager is no longer needed
   cleanup(): void {
     this.generation++;
+    for (const complete of [...this.pendingCompletions]) complete();
+    for (const group of this.groups.values()) group.release();
+    this.groups.clear();
     this.manifests.clear();
     this.subscribers.clear();
     this.loadingPromises.clear();

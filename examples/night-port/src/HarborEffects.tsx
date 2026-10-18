@@ -1,11 +1,5 @@
 import { Sprite } from 'react-game';
-import body from './assets/world/crew-body.svg';
-import leg from './assets/world/crew-leg.svg';
-import arm from './assets/world/crew-arm.svg';
-import hammer from './assets/world/hammer.svg';
-import materialCrate from './assets/world/material-crate.svg';
-import cargoCrate from './assets/world/cargo-crate.svg';
-import ripple from './assets/world/ripple.svg';
+import { body, leg, arm, hammer, materialCrate, cargoCrate, ripple } from './harbor-assets';
 
 export const clamp = (value: number) => Math.max(0, Math.min(1, value));
 export const ease = (value: number) => value * value * (3 - 2 * value);

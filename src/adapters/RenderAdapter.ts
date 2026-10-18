@@ -1,4 +1,5 @@
 import type { CameraController } from '../camera/CameraController';
+import type { ImageResourceManager } from '../resources/ImageResourceManager';
 
 // Camera information interface
 export interface CameraInfo {
@@ -8,6 +9,8 @@ export interface CameraInfo {
 
 // Adapter interface for pluggable rendering engines
 export interface RenderAdapter {
+  /** Optional managed images shared with resource hooks in the legacy Game host. */
+  readonly resources?: ImageResourceManager;
   // Lifecycle methods
   initialize(canvas: HTMLCanvasElement, width: number, height: number): void;
   destroy(): void;
@@ -23,7 +26,9 @@ export interface RenderAdapter {
   setCameraController?(camera: CameraController | null): void;
 
   // Object management
-  createSprite(props: any, componentInfo?: any): any; // Returns engine-specific sprite object - props will be SpriteProps
+  createSprite(props: any, componentInfo?: any, deferTexture?: boolean): any; // Returns engine-specific sprite object - props will be SpriteProps
+  /** Commit a sprite created with deferTexture, without acquiring resources during speculative React rendering. */
+  activateSprite?(sprite: any): void;
   updateSprite(sprite: any, props: any): void;
   destroySprite(sprite: any): void;
 

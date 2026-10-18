@@ -2,9 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button, Layer, Panel, Scene, Sprite, Text, useCamera, useDiagnosticSnapshot, useGameLoop } from 'react-game';
 import { HarborWorld } from './HarborWorld';
 import { WorkbenchDiagnostics } from './WorkbenchDiagnostics';
-import materialIcon from './assets/world/material-crate.svg';
-import cargoIcon from './assets/world/cargo-crate.svg';
-import lanternIcon from './assets/world/signal-lantern.svg';
+import { materialCrate as materialIcon, cargoCrate as cargoIcon, lantern as lanternIcon } from './harbor-assets';
 import { getActionAvailability, getProductionDuration, NIGHT_PORT_CONFIG,
   type GameContent, type GameAction, type ProductionJob } from './game';
 import { GameSession, type SessionResult } from './game/persistence';

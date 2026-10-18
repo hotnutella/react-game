@@ -8,6 +8,8 @@ export interface SpriteProps {
   width?: number;
   height?: number;
   texture?: string; // Can be either a manifest key or a direct URL
+  /** Failed image policy; loading images always remain transparent. */
+  textureFailure?: 'placeholder' | 'hidden';
   rotation?: number;
   alpha?: number;
   visible?: boolean;

@@ -102,18 +102,26 @@ test('switching from a loaded texture hides the previous image until the replace
 test('a superseded texture success cannot overwrite the current loaded image', async t => {
   const h = harness(t);
   const sprite = h.add('/old.svg');
+  const lateSuccess = h.images[0].onload;
+  const lateFailure = h.images[0].onerror;
   h.adapter.updateSprite(sprite, { texture: '/current.svg' });
   await h.resolve(h.images[1]);
   assert.equal(h.draw()[0]?.image, h.images[1]);
-  await h.resolve(h.images[0]);
+  assert.equal(h.images[0].onload, null, 'unowned requests detach their handlers');
+  lateSuccess();
+  await settle();
   assert.equal(h.draw()[0]?.image, h.images[1], 'late success belongs to the old request');
 });
 
 test('a superseded texture error cannot expose a placeholder during the current load', async t => {
   const h = harness(t);
   const sprite = h.add('/old.svg');
+  const lateSuccess = h.images[0].onload;
+  const lateFailure = h.images[0].onerror;
   h.adapter.updateSprite(sprite, { texture: '/current.svg' });
-  await h.reject(h.images[0]);
+  assert.equal(h.images[0].onerror, null, 'unowned requests detach their handlers');
+  lateFailure();
+  await settle();
   assert.deepEqual(h.draw(), [], 'a stale failure must not end the replacement loading state');
   await h.resolve(h.images[1]);
   assert.equal(h.draw()[0]?.image, h.images[1]);
@@ -122,9 +130,44 @@ test('a superseded texture error cannot expose a placeholder during the current 
 test('removing the texture while a request is pending prevents a late image from reappearing', async t => {
   const h = harness(t);
   const sprite = h.add('/cargo.svg');
+  const lateSuccess = h.images[0].onload;
   h.adapter.updateSprite(sprite, { texture: undefined });
   assert.equal(h.draw()[0]?.color, '#FF69B4', 'an explicitly untextured sprite keeps its diagnostic');
-  await h.resolve(h.images[0]);
+  assert.equal(h.images[0].onload, null);
+  lateSuccess();
+  await settle();
   assert.equal(h.draw()[0]?.color, '#FF69B4');
   assert.equal(h.draw().some(operation => operation.type === 'image'), false);
+});
+
+
+test('sprites share one image request, release independently and evict after the last owner', async t => {
+  const h = harness(t);
+  const first = h.add('/shared.svg');
+  const second = h.add('/shared.svg');
+  assert.equal(h.images.length, 1);
+  assert.equal(h.adapter.resources.getCounts().owners, 2);
+  h.adapter.destroySprite(first);
+  assert.equal(typeof h.images[0].onload, 'function', 'another sprite still owns the load');
+  await h.resolve(h.images[0]);
+  assert.equal(second.image, h.images[0]);
+  h.adapter.destroySprite(second);
+  assert.equal(h.adapter.resources.getCounts().total, 0);
+  h.add('/shared.svg');
+  assert.equal(h.images.length, 2, 'a new owner after eviction begins a new request');
+});
+
+test('a shared retry updates existing sprites and hidden optional failures stay transparent', async t => {
+  const h = harness(t);
+  const sprite = h.add('/optional.svg');
+  h.adapter.updateSprite(sprite, { texture: '/optional.svg', textureFailure: 'hidden' });
+  const owner = h.adapter.resources.acquireImage('/optional.svg');
+  await h.reject(h.images[0]);
+  assert.deepEqual(h.draw(), []);
+  owner.retry();
+  assert.equal(h.images.length, 2);
+  assert.deepEqual(h.draw(), []);
+  await h.resolve(h.images[1]);
+  assert.equal(h.draw()[0]?.image, h.images[1]);
+  owner.release();
 });

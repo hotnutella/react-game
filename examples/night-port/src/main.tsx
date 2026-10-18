@@ -1,5 +1,6 @@
 import { render, type RenderRoot } from 'react-game';
 import { NightPort } from './NightPort';
+import { HarborAssetGate } from './HarborAssetGate';
 import { NIGHT_PORT_CONFIG, WORKSHOP_CONFIG } from './game';
 import { getViewportSize } from './layout';
 import { BUILD_ID } from './build-info';
@@ -17,7 +18,9 @@ document.body.appendChild(canvas);
 
 let root: RenderRoot | undefined;
 function screen() {
-  return <NightPort content={content} width={viewport.width} height={viewport.height} />;
+  return <HarborAssetGate title={content.title} width={viewport.width} height={viewport.height}>
+    <NightPort content={content} width={viewport.width} height={viewport.height} />
+  </HarborAssetGate>;
 }
 function resize() {
   const next = getViewportSize();

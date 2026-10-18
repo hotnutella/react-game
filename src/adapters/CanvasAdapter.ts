@@ -4,6 +4,7 @@ import type { SceneProps } from '../components/Core/Scene';
 import type { LayerProps } from '../components/Core/Layer';
 import { CanvasPointer, renderUI, type CanvasUIObject, type UIType } from './CanvasUI';
 import type { CameraController } from '../camera/CameraController';
+import { ImageResourceManager, type ImageResourceHandle } from '../resources/ImageResourceManager';
 
 interface ComponentInfo {
   type: string;
@@ -23,6 +24,11 @@ interface CanvasSprite {
   image?: HTMLImageElement;
   textureLoading: boolean;
   textureVersion: number;
+  textureFailure: 'placeholder' | 'hidden';
+  textureFailed: boolean;
+  textureActive: boolean;
+  textureHandle?: ImageResourceHandle;
+  stopTexture?: () => void;
   // For hit testing - information about the React component
   componentInfo?: ComponentInfo;
 }
@@ -58,8 +64,10 @@ export class CanvasAdapter implements RenderAdapter {
   private ctx!: CanvasRenderingContext2D;
   private layers: CanvasLayer[] = [];
   private scene?: CanvasScene; // Keep for backward compatibility
-  private textureCache = new Map<string, HTMLImageElement>();
-  private pendingTextureLoads = new Map<HTMLImageElement, (error: Error) => void>();
+  private resourceManager = new ImageResourceManager();
+  /** Sprite and preload consumers share this adapter-owned manager. */
+  get resources(): ImageResourceManager { return this.resourceManager; }
+  private legacyTextures = new Map<string, ImageResourceHandle>();
   private destroyed = false;
   private pointer?: CanvasPointer;
   private lastRenderTime = 0;
@@ -70,6 +78,7 @@ export class CanvasAdapter implements RenderAdapter {
   private cameraCleanup?: () => void;
 
   initialize(canvas: HTMLCanvasElement, width: number, height: number): void {
+    if (this.destroyed) this.resourceManager = new ImageResourceManager();
     this.destroyed = false;
     this.canvas = canvas;
     this.canvas.width = width;
@@ -96,14 +105,9 @@ export class CanvasAdapter implements RenderAdapter {
     this.cameraCleanup?.();
     this.cameraCleanup = undefined;
     this.cameraController = undefined;
-    for (const [image, reject] of this.pendingTextureLoads) {
-      image.onload = null;
-      image.onerror = null;
-      image.src = '';
-      reject(new Error('CanvasAdapter was destroyed before its texture loaded.'));
-    }
-    this.pendingTextureLoads.clear();
-    this.textureCache.clear();
+    this.resources.dispose();
+    for (const handle of this.legacyTextures.values()) handle.release();
+    this.legacyTextures.clear();
     this.layers.length = 0;
     this.scene = undefined;
     this.clear();
@@ -118,8 +122,9 @@ export class CanvasAdapter implements RenderAdapter {
     const counts = { nativeObjects: 0, layers: 0, scenes: 0, sprites: 0, uiObjects: 0,
       cachedTextures: 0, pendingTextures: 0 };
     if (this.destroyed) return counts;
-    counts.cachedTextures = this.textureCache.size;
-    counts.pendingTextures = this.pendingTextureLoads.size;
+    const resources = this.resources.getCounts();
+    counts.cachedTextures = resources.ready;
+    counts.pendingTextures = resources.pending;
     // Match the active roots used by render(), including its legacy scene fallback.
     const pending: (CanvasLayer | CanvasScene | CanvasSprite | CanvasUIObject)[] =
       this.layers.length ? [...this.layers] : this.scene ? [this.scene] : [];
@@ -185,7 +190,7 @@ export class CanvasAdapter implements RenderAdapter {
     synchronize();
   }
 
-  createSprite(props: SpriteProps, componentInfo?: ComponentInfo): CanvasSprite {
+  createSprite(props: SpriteProps, componentInfo?: ComponentInfo, deferTexture = false): CanvasSprite {
     const sprite: CanvasSprite = {
       x: props.x || 0,
       y: props.y || 0,
@@ -197,6 +202,9 @@ export class CanvasAdapter implements RenderAdapter {
       visible: props.visible !== undefined ? props.visible : true,
       textureLoading: false,
       textureVersion: 0,
+      textureFailure: props.textureFailure ?? 'placeholder',
+      textureFailed: false,
+      textureActive: !deferTexture,
       componentInfo: componentInfo,
     };
 
@@ -205,25 +213,46 @@ export class CanvasAdapter implements RenderAdapter {
     return sprite;
   }
 
+  activateSprite(sprite: CanvasSprite): void {
+    if (sprite.textureActive) return;
+    sprite.textureActive = true;
+    this.setSpriteTexture(sprite, sprite.texture);
+  }
+
   private setSpriteTexture(sprite: CanvasSprite, texture?: string): void {
     const version = ++sprite.textureVersion;
+    sprite.stopTexture?.();
+    sprite.textureHandle?.release();
+    sprite.stopTexture = undefined;
+    sprite.textureHandle = undefined;
     sprite.texture = texture;
-    // Cached art is ready synchronously, including a sprite's first frame.
-    sprite.image = texture ? this.textureCache.get(texture) : undefined;
-    sprite.textureLoading = !!texture && !sprite.image;
-    if (!sprite.textureLoading || !texture) return;
+    sprite.image = undefined;
+    sprite.textureLoading = false;
+    sprite.textureFailed = false;
+    if (!texture) return;
+    if (!sprite.textureActive) {
+      sprite.textureLoading = true;
+      return;
+    }
 
-    this.loadTexture(texture).then(image => {
+    const handle = this.resources.acquireImage(texture);
+    sprite.textureHandle = handle;
+    let reportedAttempt = 0;
+    const synchronize = () => {
       if (this.destroyed || sprite.textureVersion !== version) return;
-      sprite.image = image;
-      sprite.textureLoading = false;
+      const snapshot = handle.getSnapshot();
+      // Ready entries attach synchronously, including a sprite's first frame.
+      sprite.image = snapshot.image;
+      sprite.textureLoading = snapshot.status === 'loading';
+      sprite.textureFailed = snapshot.status === 'error';
+      if (sprite.textureFailed && reportedAttempt !== snapshot.attempt) {
+        reportedAttempt = snapshot.attempt;
+        if (sprite.textureFailure !== 'hidden') console.warn(snapshot.error);
+      }
       this.markDirty();
-    }).catch(error => {
-      if (this.destroyed || sprite.textureVersion !== version) return;
-      sprite.textureLoading = false;
-      console.warn(`Failed to load texture for sprite: ${texture}`, error);
-      this.markDirty();
-    });
+    };
+    sprite.stopTexture = handle.subscribe(synchronize);
+    synchronize();
   }
 
   updateSprite(sprite: CanvasSprite, props: SpriteProps): void {
@@ -237,6 +266,10 @@ export class CanvasAdapter implements RenderAdapter {
     if (props.alpha !== undefined && sprite.alpha !== props.alpha) { sprite.alpha = props.alpha; hasChanges = true; }
     if (props.visible !== undefined && sprite.visible !== props.visible) { sprite.visible = props.visible; hasChanges = true; }
     
+    if (sprite.textureFailure !== (props.textureFailure ?? 'placeholder')) {
+      sprite.textureFailure = props.textureFailure ?? 'placeholder';
+      hasChanges = true;
+    }
     // Handle texture changes
     if (props.texture !== sprite.texture) {
       this.setSpriteTexture(sprite, props.texture);
@@ -251,6 +284,11 @@ export class CanvasAdapter implements RenderAdapter {
   destroySprite(sprite: CanvasSprite): void {
     // Ignore callbacks belonging to a sprite that has left the scene.
     sprite.textureVersion++;
+    sprite.stopTexture?.();
+    sprite.textureHandle?.release();
+    sprite.stopTexture = undefined;
+    sprite.textureHandle = undefined;
+    sprite.image = undefined;
     // Remove references
     if (this.scene) {
       const index = this.scene.children.indexOf(sprite);
@@ -418,32 +456,29 @@ export class CanvasAdapter implements RenderAdapter {
     this.isDirty = true;
   }
 
+  /** Compatibility preload: retains one owner per URL until adapter destruction.
+   * Prefer resources.acquireImage/preloadImages for explicit lifetime control. */
   async loadTexture(url: string): Promise<HTMLImageElement> {
     if (this.destroyed) throw new Error('Cannot load a texture on a destroyed CanvasAdapter.');
-    // Check cache first
-    if (this.textureCache.has(url)) {
-      return this.textureCache.get(url)!;
-    }
-
+    let handle = this.legacyTextures.get(url);
+    if (!handle) {
+      handle = this.resources.acquireImage(url);
+      this.legacyTextures.set(url, handle);
+    } else if (handle.getSnapshot().status === 'error') handle.retry();
+    const owner = handle;
     return new Promise((resolve, reject) => {
-      const image = new Image();
-      this.pendingTextureLoads.set(image, reject);
-      const detach = () => {
-        this.pendingTextureLoads.delete(image);
-        image.onload = null;
-        image.onerror = null;
+      let unsubscribe = () => {};
+      const synchronize = () => {
+        const snapshot = owner.getSnapshot();
+        if (snapshot.status === 'loading') return;
+        unsubscribe();
+        if (snapshot.status === 'ready' && snapshot.image) resolve(snapshot.image);
+        else reject(new Error(snapshot.status === 'released'
+          ? 'CanvasAdapter was destroyed before its texture loaded.'
+          : snapshot.error ?? `Failed to load texture: ${url}`));
       };
-      image.onload = () => {
-        detach();
-        this.textureCache.set(url, image);
-        resolve(image);
-      };
-      image.onerror = () => {
-        detach();
-        console.warn(`Failed to load texture: ${url}. Sprite will render with placeholder.`);
-        reject(new Error(`Failed to load texture: ${url}`));
-      };
-      image.src = url;
+      unsubscribe = owner.subscribe(synchronize);
+      synchronize();
     });
   }
 
@@ -564,7 +599,8 @@ export class CanvasAdapter implements RenderAdapter {
   }
 
   private renderSprite(sprite: CanvasSprite): void {
-    if (!sprite.visible || sprite.alpha <= 0 || sprite.textureLoading) return;
+    if (!sprite.visible || sprite.alpha <= 0 || sprite.textureLoading ||
+      (sprite.textureFailed && sprite.textureFailure === 'hidden')) return;
 
     this.ctx.save();
     

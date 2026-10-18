@@ -164,7 +164,7 @@ const hostConfig: Reconciler.HostConfig<
           type: 'sprite',
           props: props as SpriteProps,
           children: [],
-          nativeObject: currentAdapter.createSprite(props as SpriteProps, componentInfo),
+          nativeObject: currentAdapter.createSprite(props as SpriteProps, componentInfo, !!currentAdapter.activateSprite),
         };
         return sprite;
       }
@@ -343,8 +343,12 @@ const hostConfig: Reconciler.HostConfig<
     return true;
   },
 
-  finalizeInitialChildren(): boolean {
-    return false;
+  finalizeInitialChildren(instance: Instance): boolean {
+    return instance.type === 'sprite' && !!currentAdapter?.activateSprite;
+  },
+
+  commitMount(instance: Instance): void {
+    if (instance.type === 'sprite' && instance.nativeObject) currentAdapter?.activateSprite?.(instance.nativeObject);
   },
 
   getPublicInstance(instance: Instance): PublicInstance {

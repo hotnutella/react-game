@@ -1,5 +1,6 @@
 import React, { createContext, useState, ReactNode } from "react";
 import { ManifestManager } from "./ManifestManager";
+import { useOptionalImageResources } from "../resources/context";
 
 export const ManifestContext = createContext<ManifestManager | null>(null);
 
@@ -8,7 +9,8 @@ interface ManifestProviderProps {
 }
 
 export function ManifestProvider({ children }: ManifestProviderProps) {
-  const [manager] = useState(() => new ManifestManager());
+  const resources = useOptionalImageResources();
+  const [manager] = useState(() => new ManifestManager(resources ?? undefined));
 
   // Cleanup manager when component unmounts
   React.useEffect(() => {
