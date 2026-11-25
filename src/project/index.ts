@@ -232,6 +232,8 @@ export function createProject(options: CreateProjectOptions): CreateProjectResul
       check: 'react-game check',
       build: 'react-game build',
       preview: 'react-game preview',
+      export: 'react-game export .',
+      handoff: 'react-game handoff .',
     },
     dependencies: { react: '18.3.1', 'react-game': options.enginePackage ? 'file:vendor/react-game.tgz' : engineVersion },
     devDependencies: {

@@ -225,6 +225,9 @@ function createStarter(args: string[]) {
   console.log('  npm run dev');
   console.log('  npm run build');
   console.log('  npm run preview');
+  console.log('After stopping preview, export the built game or hand off its source:');
+  console.log('  npm run export -- ../game-export');
+  console.log('  npm run handoff -- ../game-source');
   console.log('Send a pulse to light the garden; reset to play again.');
 }
 
