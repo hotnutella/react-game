@@ -40,17 +40,28 @@ class EventTarget {
   count() { return [...this.listeners.values()].reduce((count, listeners) => count + listeners.size, 0); }
 }
 
-function verifySampleInput(consumer) {
+function verifySampleInput(consumer, recipeConfig) {
   const consumerRequire = createRequire(path.join(consumer, 'package.json'));
   const React = consumerRequire('react');
   const { render, GameReconciler } = consumerRequire('react-game');
   const ts = require('typescript');
-  const compiled = ts.transpileModule(fs.readFileSync(path.join(consumer, 'src/Game.tsx'), 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX },
-  });
-  fs.mkdirSync(path.join(consumer, '.verification'));
-  fs.writeFileSync(path.join(consumer, '.verification/Game.cjs'), compiled.outputText);
-  const { SignalGarden } = consumerRequire('./.verification/Game.cjs');
+  const verification = fs.mkdtempSync(path.join(consumer, '.verification-'));
+  // Compile the actual packed template and its local imports. The two charged
+  // runs change only config values; gameplay and UI implementation stay identical.
+  for (const relative of ['Game.tsx', 'garden.config.ts', 'recipes/progression.ts']) {
+    let source = fs.readFileSync(path.join(consumer, 'src', relative), 'utf8');
+    if (relative === 'garden.config.ts' && recipeConfig) {
+      source = source.replace(/^  goal: 6,$/m, `  goal: ${recipeConfig.goal},`)
+        .replace(/^  chargeCapacity: null,$/m, `  chargeCapacity: ${recipeConfig.chargeCapacity},`);
+    }
+    const compiled = ts.transpileModule(source, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX },
+    });
+    const filename = path.join(verification, relative.replace(/\.tsx?$/, '.js'));
+    fs.mkdirSync(path.dirname(filename), { recursive: true });
+    fs.writeFileSync(filename, compiled.outputText);
+  }
+  const { SignalGarden } = consumerRequire(path.join(verification, 'Game.js'));
   assert.equal(typeof SignalGarden, 'function');
   const previous = {
     window: global.window, Image: global.Image,
@@ -105,52 +116,100 @@ function verifySampleInput(consumer) {
       diagnostics: { projectId: 'sample-game', buildId: 'package-build', target: global.window, performance: { sampleCapacity: 5 } },
     });
     step();
-    assert.ok(hasText('0 / 6 LIT'));
-    assert.equal(root.diagnostics.snapshot().game.litFlowers, 0);
-    const initialPerformance = root.diagnostics.snapshot().performance;
-    assert.equal(initialPerformance.totalFrames, 1);
-    assert.equal(initialPerformance.sampleCapacity, 5);
-    assert.ok(initialPerformance.counts.nativeObjects > 0);
-    const control = root.diagnostics.snapshot().objects.find(object => object.id === 'garden:signal-control');
-    assert.ok(control, 'the starter exposes its semantic signal control through the public registry');
-    const controlReference = { id: control.id, registrationId: control.registrationId };
-    assert.equal(root.diagnostics.selectObject(controlReference).ok, true);
-    assert.equal(root.diagnostics.snapshot().selection.properties.litFlowers, 0);
-    assert.equal(root.diagnostics.snapshot().selection.source.file, 'src/Game.tsx');
-    assert.equal(root.diagnostics.snapshot().game.litFlowers, 0, 'diagnostic selection does not dispatch gameplay input');
-    tap('Start over');
-    assert.ok(hasText('0 / 6 LIT'), 'reset begins disabled');
-    for (let count = 1; count <= 6; count++) {
+    if (recipeConfig) {
+      const { goal, chargeCapacity } = recipeConfig;
+      const expectState = (litFlowers, charges) => {
+        assert.deepEqual(root.diagnostics.snapshot().game, { litFlowers, totalFlowers: goal, charges, chargeCapacity });
+        assert.ok(hasText(`${litFlowers} / ${goal} LIT`));
+        assert.ok(hasText(`LIGHT ${charges} / ${chargeCapacity}`));
+      };
+      expectState(0, chargeCapacity);
+      tap('Gather light');
+      expectState(0, chargeCapacity);
+      for (let count = 1; count <= chargeCapacity; count++) {
+        tap('Send a pulse');
+        expectState(count, chargeCapacity - count);
+      }
       tap('Send a pulse');
-      assert.ok(hasText(`${count} / 6 LIT`), `pointer input should light beacon ${count}`);
-      assert.equal(root.diagnostics.snapshot().game.litFlowers, count);
-      assert.equal(root.diagnostics.snapshot().selection.registrationId, control.registrationId);
-      assert.equal(root.diagnostics.snapshot().selection.properties.litFlowers, count);
+      expectState(chargeCapacity, 0);
+      assert.equal(root.diagnostics.snapshot().objects.find(object => object.id === 'garden:signal-control').properties.disabled, true);
+      tap('Gather light');
+      expectState(chargeCapacity, 1);
+      for (let count = 1; count <= chargeCapacity; count++) tap('Gather light');
+      expectState(chargeCapacity, chargeCapacity);
+      assert.equal(root.diagnostics.snapshot().objects.find(object => object.id === 'garden:gather-control').properties.disabled, true);
+      tap('Start over');
+      expectState(0, chargeCapacity);
+      for (let count = 1; count <= goal; count++) {
+        if (root.diagnostics.snapshot().game.charges === 0) tap('Gather light');
+        tap('Send a pulse');
+        assert.equal(root.diagnostics.snapshot().game.litFlowers, count);
+      }
+      expectState(goal, 0);
+      const completed = root.diagnostics.snapshot().objects.find(object => object.id === 'garden:completion');
+      assert.equal(completed.properties.litFlowers, goal);
+      tap('Garden awake');
+      tap('Gather light');
+      expectState(goal, 0);
+      root.update(React.createElement(SignalGarden, { width: 390, height: 710 }));
+      step();
+      expectState(goal, 0);
+      tap('Start over');
+      expectState(0, chargeCapacity);
+      assert.equal(root.diagnostics.snapshot().objects.some(object => object.id === 'garden:completion'), false);
+      tap('Send a pulse');
+      expectState(1, chargeCapacity - 1);
+      tap('Gather light');
+      expectState(1, chargeCapacity);
+    } else {
+      assert.ok(hasText('0 / 6 LIT'));
+      assert.deepEqual(root.diagnostics.snapshot().game, { litFlowers: 0, totalFlowers: 6 });
+      assert.equal(hasText('Gather light'), false, 'default UI has no optional resource control');
+      const initialPerformance = root.diagnostics.snapshot().performance;
+      assert.equal(initialPerformance.totalFrames, 1);
+      assert.equal(initialPerformance.sampleCapacity, 5);
+      assert.ok(initialPerformance.counts.nativeObjects > 0);
+      const control = root.diagnostics.snapshot().objects.find(object => object.id === 'garden:signal-control');
+      assert.ok(control, 'the starter exposes its semantic signal control through the public registry');
+      const controlReference = { id: control.id, registrationId: control.registrationId };
+      assert.equal(root.diagnostics.selectObject(controlReference).ok, true);
+      assert.equal(root.diagnostics.snapshot().selection.properties.litFlowers, 0);
+      assert.equal(root.diagnostics.snapshot().selection.source.file, 'src/Game.tsx');
+      assert.equal(root.diagnostics.snapshot().game.litFlowers, 0, 'diagnostic selection does not dispatch gameplay input');
+      tap('Start over');
+      assert.ok(hasText('0 / 6 LIT'), 'reset begins disabled');
+      for (let count = 1; count <= 6; count++) {
+        tap('Send a pulse');
+        assert.ok(hasText(`${count} / 6 LIT`), `pointer input should light beacon ${count}`);
+        assert.equal(root.diagnostics.snapshot().game.litFlowers, count);
+        assert.equal(root.diagnostics.snapshot().selection.registrationId, control.registrationId);
+        assert.equal(root.diagnostics.snapshot().selection.properties.litFlowers, count);
+      }
+      const completed = root.diagnostics.snapshot().objects.find(object => object.id === 'garden:completion');
+      assert.ok(completed, 'finishing a round registers its temporary completion object');
+      const completionReference = { id: completed.id, registrationId: completed.registrationId };
+      assert.equal(root.diagnostics.selectObject(completionReference).ok, true);
+      tap('The garden is glowing');
+      assert.ok(hasText('6 / 6 LIT'), 'completed gardens cannot accumulate extra signals');
+      root.update(React.createElement(SignalGarden, { width: 390, height: 710 }));
+      step();
+      assert.ok(hasText('6 / 6 LIT'), 'responsive rerenders preserve the round');
+      assert.equal(root.diagnostics.snapshot().selection.registrationId, completed.registrationId);
+      tap('Start over');
+      assert.ok(hasText('0 / 6 LIT'));
+      assert.equal(root.diagnostics.snapshot().selection, null, 'removing a selected object clears diagnostic selection');
+      assert.equal(root.diagnostics.selectObject(completionReference).ok, false);
+      tap('Send a pulse');
+      assert.ok(hasText('1 / 6 LIT'), 'a new round accepts input');
+      for (let count = 2; count <= 6; count++) tap('Send a pulse');
+      const nextCompletion = root.diagnostics.snapshot().objects.find(object => object.id === 'garden:completion');
+      assert.notEqual(nextCompletion.registrationId, completed.registrationId);
+      assert.equal(root.diagnostics.selectObject(completionReference).reason, 'stale-registration');
+      const measured = root.diagnostics.snapshot().performance;
+      assert.ok(measured.totalFrames > measured.sampleCapacity);
+      assert.equal(measured.samples.length, 5);
+      assert.ok(measured.samples.every(sample => sample.updateMs >= 0 && sample.renderMs >= 0));
     }
-    const completed = root.diagnostics.snapshot().objects.find(object => object.id === 'garden:completion');
-    assert.ok(completed, 'finishing a round registers its temporary completion object');
-    const completionReference = { id: completed.id, registrationId: completed.registrationId };
-    assert.equal(root.diagnostics.selectObject(completionReference).ok, true);
-    tap('The garden is glowing');
-    assert.ok(hasText('6 / 6 LIT'), 'completed gardens cannot accumulate extra signals');
-    root.update(React.createElement(SignalGarden, { width: 390, height: 710 }));
-    step();
-    assert.ok(hasText('6 / 6 LIT'), 'responsive rerenders preserve the round');
-    assert.equal(root.diagnostics.snapshot().selection.registrationId, completed.registrationId);
-    tap('Start over');
-    assert.ok(hasText('0 / 6 LIT'));
-    assert.equal(root.diagnostics.snapshot().selection, null, 'removing a selected object clears diagnostic selection');
-    assert.equal(root.diagnostics.selectObject(completionReference).ok, false);
-    tap('Send a pulse');
-    assert.ok(hasText('1 / 6 LIT'), 'a new round accepts input');
-    for (let count = 2; count <= 6; count++) tap('Send a pulse');
-    const nextCompletion = root.diagnostics.snapshot().objects.find(object => object.id === 'garden:completion');
-    assert.notEqual(nextCompletion.registrationId, completed.registrationId);
-    assert.equal(root.diagnostics.selectObject(completionReference).reason, 'stale-registration');
-    const measured = root.diagnostics.snapshot().performance;
-    assert.ok(measured.totalFrames > measured.sampleCapacity);
-    assert.equal(measured.samples.length, 5);
-    assert.ok(measured.samples.every(sample => sample.updateMs >= 0 && sample.renderMs >= 0));
     root.unmount();
     assert.equal(global.window.__REACT_GAME_DIAGNOSTICS__, undefined);
     assert.equal(canvas.count(), 0);
@@ -175,7 +234,8 @@ test('the packed public CLI creates a portable typed starter with working Canvas
   const archive = path.join(directory, packed[0].filename);
   const inventory = packed[0].files.map(file => file.path);
   for (const required of ['project.js', 'project.d.ts', 'dist/project/index.js', 'dist/project/index.d.ts',
-    'templates/starter/src/Game.tsx', 'templates/starter/src/main.tsx', 'templates/starter/webpack.config.cjs']) {
+    'templates/starter/src/Game.tsx', 'templates/starter/src/main.tsx', 'templates/starter/webpack.config.cjs',
+    'templates/starter/src/garden.config.ts', 'templates/starter/src/recipes/progression.ts']) {
     assert.ok(inventory.includes(required), `Missing packed public file: ${required}`);
   }
   assert.ok(inventory.every(file => !file.startsWith('src/') && !file.startsWith('.local-plans/')));
@@ -319,4 +379,6 @@ module.exports = config;
       fs.readFileSync(path.join(consumer, config.paths.assets, 'assets', asset)));
   }
   verifySampleInput(consumer);
+  verifySampleInput(consumer, { goal: 6, chargeCapacity: 3 });
+  verifySampleInput(consumer, { goal: 4, chargeCapacity: 2 });
 });

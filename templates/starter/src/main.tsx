@@ -1,5 +1,6 @@
 import { render, type RenderRoot } from 'react-game';
 import { SignalGarden } from './Game';
+import { gardenRecipeConfig } from './garden.config';
 
 declare const __REACT_GAME_BUILD_ID__: string;
 declare const __REACT_GAME_PROJECT_ID__: string;
@@ -10,7 +11,11 @@ function viewportSize() {
 }
 
 const canvas = document.createElement('canvas');
-canvas.setAttribute('aria-label', 'Signal Garden. Send a pulse to light six flowers, or start over.');
+canvas.setAttribute('aria-label', gardenRecipeConfig.chargeCapacity === null
+  ? gardenRecipeConfig.goal === 6
+    ? 'Signal Garden. Send a pulse to light six flowers, or start over.'
+    : `Signal Garden. Send a pulse to light ${gardenRecipeConfig.goal} ${gardenRecipeConfig.goal === 1 ? 'flower' : 'flowers'}, or start over.`
+  : `Signal Garden. Spend light charges to wake ${gardenRecipeConfig.goal} ${gardenRecipeConfig.goal === 1 ? 'flower' : 'flowers'}. Gather light to refill, or start over.`);
 document.body.appendChild(canvas);
 
 let viewport = viewportSize();

@@ -229,6 +229,7 @@ function createStarter(args: string[]) {
   console.log('  npm run export -- ../game-export');
   console.log('  npm run handoff -- ../game-source');
   console.log('Send a pulse to light the garden; reset to play again.');
+  console.log('Optional resource recipe: edit src/garden.config.ts (goal and chargeCapacity).');
 }
 
 function initManifests(manifestsDir: string, basePath: string) {
