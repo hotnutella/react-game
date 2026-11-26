@@ -12,7 +12,16 @@ interface Contract {
   readonly reputationReward: number;
 }
 
-/** Both themes use the same action, persistence, and production mechanisms. */
+/**
+ * Game-owned balance for the shared rules.ts and persistence.ts implementation.
+ * main.tsx selects WORKSHOP_CONFIG with ?variant=workshop; otherwise Night Port.
+ * Pass the same content to createInitialState, getActionAvailability, applyAction
+ * and GameSession. Author prices, recipe costs, durations (ms) and outputs as
+ * positive safe integers; GameContent is trusted source configuration.
+ * Saved jobs retain their exact duration and output. Changing either requires
+ * a separate compatibility plan; a price/material-cost edit does not reprice
+ * inventory or work that the player has already paid for.
+ */
 export interface GameContent {
   readonly projectId: string;
   readonly title: string;
@@ -65,7 +74,16 @@ export const NIGHT_PORT_CONFIG: GameContent = {
   errand: { moneyReward: 10, cooldownMs: 20_000 },
 };
 
-/** A second content set intentionally changes costs, timings, outputs, and rewards. */
+/**
+ * Existing second theme, using the same rules and its own save key.
+ * In a disposable copy, try unitPrice 6 -> 5 and materialCost 3 -> 2 below.
+ * Keep duration/output, save identity and Night Port unchanged, then open
+ * ?variant=workshop: buy 2 timber for 10, make 2 carvings, deliver for 30.
+ * Before editing, run the default-balance checks from this app:
+ * `node --test tests/rules.test.cjs tests/persistence.test.cjs`.
+ * After editing, run `npm run check`, `npm run build`, then `npm run preview`
+ * sequentially and verify the changed purchase/production/delivery loop.
+ */
 export const WORKSHOP_CONFIG: GameContent = {
   projectId: 'wharf-workshop',
   title: 'WHARF WORKSHOP',

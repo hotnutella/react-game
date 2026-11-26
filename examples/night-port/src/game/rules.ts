@@ -203,7 +203,12 @@ export function getActionAvailability(
   }
 }
 
-/** Pure, atomic transitions shared by the player interface and automated scenarios. */
+/**
+ * Pure, atomic transitions shared by the player interface and automated scenarios.
+ * Tune GameContent in config.ts, not this reducer. Supply the same content used
+ * to create/validate the state; omission preserves the Night Port default.
+ * Interactive callers use GameSession.dispatch so successful actions are saved.
+ */
 export function applyAction(
   state: GameState, action: GameAction, now: number, content: GameContent = NIGHT_PORT_CONFIG,
 ): ActionResult {

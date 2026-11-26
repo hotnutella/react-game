@@ -491,6 +491,78 @@ test('alternate content has isolated storage, state validation, and reset throug
   assert.equal(values.get(workshopKey), harborRaw);
 });
 
+test('a cost-only workshop edit preserves paid jobs on load and applies new costs only to later actions', () => {
+  const original = content.WORKSHOP_CONFIG;
+  const tuned = {
+    ...original,
+    material: { ...original.material, unitPrice: 5 },
+    recipe: { ...original.recipe, materialCost: 2 },
+  };
+  let raw = null;
+  let writes = 0;
+  const storage = {
+    getItem: key => { assert.equal(key, original.saveKey); return raw; },
+    setItem: (key, value) => { assert.equal(key, original.saveKey); raw = value; writes++; },
+  };
+  const before = new GameSession(() => storage, original);
+  assert.equal(before.load().ok, true);
+  dispatch(before, { type: 'buyMaterials', quantity: 3 });
+  dispatch(before, { type: 'startProduction' });
+  const paid = before.state;
+  const paidRaw = raw;
+  const paidWrites = writes;
+  assert.equal(paid.money, 72);
+  assert.equal(paid.materials, 0);
+  const after = new GameSession(() => storage, tuned);
+  assert.equal(after.load().source, 'saved');
+  assert.deepEqual(after.state, paid, 'Loading does not refund or reinterpret paid work.');
+  assert.equal(raw, paidRaw);
+  assert.equal(writes, paidWrites, 'Loading remains read-only.');
+  const job = after.state.jobs[0];
+  assert.deepEqual(job, {
+    id: 'production-1', recipeId: 'cargo', startedAt: now,
+    completesAt: now + 16_000, goodsProduced: 2,
+  });
+  assert.equal(after.dispatch({ type: 'collectProduction', jobId: job.id }, job.completesAt - 1).ok, false);
+  assert.equal(raw, paidRaw);
+  dispatch(after, { type: 'collectProduction', jobId: job.id }, job.completesAt);
+  const collectedRaw = raw;
+  assert.equal(after.dispatch({ type: 'collectProduction', jobId: job.id }, job.completesAt).ok, false);
+  assert.equal(raw, collectedRaw);
+  dispatch(after, { type: 'fulfillSmallContract' }, job.completesAt);
+  assert.equal(after.state.money, 102);
+  dispatch(after, { type: 'buyMaterials', quantity: 2 }, job.completesAt);
+  assert.equal(after.state.money, 92);
+  dispatch(after, { type: 'startProduction' }, job.completesAt);
+  assert.equal(after.state.materials, 0);
+  assert.deepEqual(after.state.jobs[0], {
+    id: 'production-2', recipeId: 'cargo', startedAt: job.completesAt,
+    completesAt: job.completesAt + 16_000, goodsProduced: 2,
+  });
+  assert.equal(JSON.parse(raw).version, SAVE_VERSION);
+});
+
+test('changing workshop duration or output rejects a pending save without overwriting it', () => {
+  const original = content.WORKSHOP_CONFIG;
+  let state = rules.createInitialState(original);
+  state = rules.applyAction(state, { type: 'buyMaterials', quantity: 3 }, now, original).state;
+  state = rules.applyAction(state, { type: 'startProduction' }, now, original).state;
+  const raw = envelope(state);
+  for (const recipe of [
+    { ...original.recipe, durationMs: 12_000 },
+    { ...original.recipe, goodsProduced: 3 },
+  ]) {
+    let writes = 0;
+    const storage = { getItem: () => raw, setItem: () => { writes++; } };
+    const session = new GameSession(() => storage, { ...original, recipe });
+    const result = session.load();
+    assert.equal(result.ok, false);
+    assert.equal(result.error.code, 'invalid-save');
+    assert.equal(result.error.raw, raw);
+    assert.equal(writes, 0);
+  }
+});
+
 test('read-only session diagnostics report storage failures and clear after successful recovery', () => {
   const storage = new MemoryStorage();
   const session = new GameSession(() => storage);

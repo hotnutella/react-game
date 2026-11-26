@@ -503,6 +503,42 @@ test('alternate content runs both recipes and upgrade timing through the same ru
   assert.equal(state.nextErrandAt, time + 18_000);
 });
 
+test('a workshop cost edit changes the existing loop without mutating either default content set', () => {
+  const defaults = JSON.stringify([config, workshop]);
+  const tuned = {
+    ...workshop,
+    material: { ...workshop.material, unitPrice: 5 },
+    recipe: { ...workshop.recipe, materialCost: 2 },
+  };
+  let state = createInitialState(tuned);
+  const act = (action, time = initialTime) => {
+    assert.equal(getActionAvailability(state, action, time, tuned).allowed, true);
+    const result = applyAction(freezeState(state), action, time, tuned);
+    assert.equal(result.ok, true, result.message);
+    assert.equal(isValidState(result.state, tuned), true);
+    state = result.state;
+  };
+  act({ type: 'buyMaterials', quantity: 2 });
+  assert.equal(state.money, 80);
+  act({ type: 'startProduction' });
+  assert.equal(state.materials, 0);
+  assert.equal(state.goods, 0);
+  assert.deepEqual(state.jobs[0], {
+    id: 'production-1', recipeId: 'cargo', startedAt: initialTime,
+    completesAt: initialTime + 16_000, goodsProduced: 2,
+  });
+  act({ type: 'collectProduction', jobId: 'production-1' }, initialTime + 16_000);
+  act({ type: 'fulfillSmallContract' }, initialTime + 16_000);
+  assert.equal(state.money, 110);
+  assert.equal(state.reputation, 1);
+  assert.equal(state.goods, 0);
+  assert.equal(JSON.stringify([config, workshop]), defaults);
+  assert.equal(workshop.material.unitPrice, 6);
+  assert.equal(workshop.recipe.materialCost, 3);
+  assert.equal(config.material.unitPrice, 10);
+  assert.equal(config.recipe.materialCost, 2);
+});
+
 test('saved jobs require a recognized recipe and the corresponding output and fixed duration', () => {
   const state = apply({ ...createInitialState(), reputation: 1, materials: 3 }, {
     type: 'startProduction', recipeId: 'specialty',
