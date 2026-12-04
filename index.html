@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Build Canvas games with familiar React components, a working starter and editable source.">
+  <meta name="theme-color" content="#101b20">
+  <title>React Game — Small worlds. Built with React.</title>
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script src="site.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header wrap">
+    <a class="brand" href="index.html" aria-label="React Game home"><img src="assets/mark.svg" width="34" height="34" alt=""><span>react<span class="brand-light">game</span></span></a>
+    <button class="menu-toggle" type="button" aria-controls="navigation" aria-expanded="false">Menu</button>
+    <nav id="navigation" aria-label="Main navigation">
+      <a href="showcase.html" >Showcase</a>
+      <a href="getting-started.html" >Getting started</a>
+      <a href="docs.html" >Docs</a>
+      <a href="feedback.html" >Early access</a>
+      <a class="nav-source" href="https://github.com/hotnutella/react-game">GitHub</a>
+    </nav>
+  </header>
+  <main id="main"><section class="hero wrap">
+  <div class="hero-copy">
+    <p class="eyebrow"><span class="pill">Developer preview</span> React meets Canvas</p>
+    <h1>Small worlds.<br>Built with <em>React.</em></h1>
+    <p class="hero-lede">Turn JSX, hooks and a little imagination into a playable Canvas game. Start with a working example. Make the rules your own.</p>
+    <div class="actions"><a class="button" href="getting-started.html">Start building</a><a class="button secondary" href="showcase.html">Play the demo</a></div>
+    <p class="hero-note">Your code. Your game rules. Editable source from the start.</p>
+  </div>
+  <div class="hero-world" aria-label="Signal Garden artwork with its editable recipe">
+    <div class="world-label"><span>Signal Garden</span><span>Canvas / React</span></div>
+    <div class="world-orbit orbit-one"></div><div class="world-orbit orbit-two"></div>
+    <img class="hero-flower flower-back" src="assets/flower.svg" width="210" height="210" alt="">
+    <img class="hero-flower flower-front" src="assets/flower.svg" width="300" height="300" alt="A glowing flower from the Signal Garden example">
+    <div class="world-caption"><span class="tiny-label">A small change. A different round.</span><span>Four flowers.<br>Two charges.</span></div>
+    <div class="hero-code"><div class="code-heading"><span>src/garden.config.ts</span><span>TypeScript</span></div><pre><code><span class="syntax-purple">export const</span> gardenRecipeConfig = {
+  goal: <span class="syntax-lime">4</span>,
+  chargeCapacity: <span class="syntax-lime">2</span>,
+};</code></pre></div>
+  </div>
+</section>
+<div class="principles wrap"><span>Familiar React patterns</span><span>Canvas2D rendering</span><span>A working starter</span><span>Source you can change</span></div>
+<section class="section wrap">
+  <div class="section-heading"><p class="eyebrow">From an idea to a working loop</p><h2>Keep the creative part<br>in your code.</h2><p>You bring the rules. React Game brings a renderer, game UI components and a practical project workflow.</p></div>
+  <div class="workflow">
+    <article><span class="workflow-verb">Create</span><h3>Begin with something playable.</h3><p>The CLI gives you Signal Garden, a small Canvas game with source, assets and build commands already connected.</p><a href="getting-started.html">Create your first project</a></article>
+    <article><span class="workflow-verb">Change</span><h3>Give the game your rules.</h3><p>Change the flower goal and light capacity. Use your editor or ask an AI assistant for the same bounded edit.</p><a href="docs.html#examples">Meet the recipe</a></article>
+    <article><span class="workflow-verb">Share</span><h3>Keep both sides of the result.</h3><p>Export the playable web build and a separate editable source handoff with locked dependencies.</p><a href="docs.html#workflow">Explore the delivery tools</a></article>
+  </div>
+</section>
+<section class="spotlight wrap">
+  <div class="spotlight-art" aria-hidden="true"><img src="assets/garden.svg" alt=""><img class="spotlight-flower" src="assets/flower.svg" alt=""></div>
+  <div><p class="eyebrow">Made with React Game</p><h2>A little light.<br>A real game loop.</h2><p>Spend a charge, wake a flower, gather more light. Play Signal Garden, then build the same example locally.</p><a class="button" href="showcase.html">Explore the showcase</a></div>
+</section>
+<section class="closing wrap"><p class="eyebrow">An early, hands-on preview</p><h2>Build something small.<br>Tell us where it gets hard.</h2><p>We’re looking for one independent developer to try the workflow and share what worked, what got in the way, and what they would build next.</p><a class="button secondary" href="feedback.html">Take part in the preview</a></section>
+</main>
+  <footer class="site-footer wrap">
+    <div><a class="brand" href="index.html">react<span class="brand-light">game</span></a><p>Small worlds. In your hands.</p></div>
+    <div class="footer-links"><a href="docs.html">Documentation</a><a href="feedback.html">Developer feedback</a><a href="licenses/LICENSE.txt">BUSL-1.1 license</a><a href="licenses/THIRD_PARTY_LICENSES.txt">Third-party notices</a></div>
+    <p class="footer-note">Developer preview. Built with React. Rendered to Canvas.</p>
+  </footer>
+  <p id="copy-status" class="sr-only" role="status" aria-live="polite"></p>
+</body>
+</html>

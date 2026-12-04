@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "files": {
+    ".nojekyll": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "assets/flower.svg": "9e5e5378d3c8f4b236ca11415077862cd0a6e95fea296d53b2a46b0306be3fa3",
+    "assets/garden.svg": "e44d476cdb5416fd04cdfae18bb7c5fc8bf9279fd774e2c9b0e5a6603a660240",
+    "assets/mark.svg": "2a10523b101cdcaaf8156ece620911259b95d13c50af94fa7160ee726bee6b14",
+    "build-info.json": "6726049126ddf18970f119f83252652b92f88c47c63d6b4a02402c2c3c22d171",
+    "docs.html": "7ac94cee45656c34c23a17edd9ca5603b8cbd77ea145324dce2d951952dd95ac",
+    "downloads/react-game-demo-kit.tar.gz": "424f8bc3ed9f749e999f2d9135eab4042e4dfaa709978eff5217cb18010f1a97",
+    "feedback.html": "c4a515afbd3ce2d1a35c0b05f590170e76871592b9018a3c98c60a8d0c1fb9f8",
+    "getting-started.html": "a160c1bc1afbd05c0800e8c9ac09de9019d98785e662bb0ade60194438e8846b",
+    "index.html": "10e096b31dd1ea13b8c5317b7bd0c98fd5a9610b8c425753f20619c37985668a",
+    "licenses/LICENSE.txt": "4e7081577829036319adbfb38b8eb444c1ff57e6635a77b39ec30410a218d5a8",
+    "licenses/THIRD_PARTY_LICENSES.txt": "8f16dd4109efe19f38ad6dc56df898ebee576737b423436c90e370cd6882089e",
+    "play/signal-garden/artifact.json": "7a55064dded4645f8c05d8e430a590d2a39063657538487c2cd88e45f3185341",
+    "play/signal-garden/game.zip": "9e77ec64219da1b2ad321e9dc91c07883368145a532de91ac49b6470948144d5",
+    "play/signal-garden/web/__react_game__/build-state.json": "b1f997b44bad3ce7fae983ebfcd55e84e982404c99695874462af2bdd4e832ec",
+    "play/signal-garden/web/assets/flower.svg": "9e5e5378d3c8f4b236ca11415077862cd0a6e95fea296d53b2a46b0306be3fa3",
+    "play/signal-garden/web/assets/garden.svg": "e44d476cdb5416fd04cdfae18bb7c5fc8bf9279fd774e2c9b0e5a6603a660240",
+    "play/signal-garden/web/build-info.json": "f7a901a849e3ae417d044df05c760cd66d257c3165fe7605d1cf7b205d1d9376",
+    "play/signal-garden/web/game.8d5d11b38d43101cd557.js": "d4a5a6b6b302c20d83e06efa7b45086e91810cb6441fbb379cf82093a10c28ce",
+    "play/signal-garden/web/game.8d5d11b38d43101cd557.js.LICENSE.txt": "6469ce6748dc3711ecbdedc3625b26d68e7faf910bb879a1b5134f69177ad304",
+    "play/signal-garden/web/index.html": "2b204472db4d93811df6b3c2a15f47ab7d3357f11531d0374468e63588ff3f7e",
+    "showcase.html": "c3e0f121ad8cc7d032d113eb4851244a155a0d8d55133ab236ab104d9c84e9e5",
+    "site.js": "070a5d8ae521a4dd9fd730342f9b2f52bbafe26633d6b3ef68412397bfb66dcb",
+    "styles.css": "e2ba2a5efdd7c9601806866368984351112f9d60ab06d85d0ac142407921e75a"
+  }
+}

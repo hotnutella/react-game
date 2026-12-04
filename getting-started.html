@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Create a playable Signal Garden project, change two rules and export the result.">
+  <meta name="theme-color" content="#101b20">
+  <title>Getting started — React Game</title>
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script src="site.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header wrap">
+    <a class="brand" href="index.html" aria-label="React Game home"><img src="assets/mark.svg" width="34" height="34" alt=""><span>react<span class="brand-light">game</span></span></a>
+    <button class="menu-toggle" type="button" aria-controls="navigation" aria-expanded="false">Menu</button>
+    <nav id="navigation" aria-label="Main navigation">
+      <a href="showcase.html" >Showcase</a>
+      <a href="getting-started.html" aria-current="page">Getting started</a>
+      <a href="docs.html" >Docs</a>
+      <a href="feedback.html" >Early access</a>
+      <a class="nav-source" href="https://github.com/hotnutella/react-game">GitHub</a>
+    </nav>
+  </header>
+  <main id="main"><div class="wrap"><header class="page-intro">
+  <p class="eyebrow">Getting started</p>
+  <h1>Your first playable change.</h1>
+  <p class="lede">Create Signal Garden, change two rules, and run the result. Keep the source when you are ready to make it your own.</p>
+  <a class="button" href="downloads/react-game-demo-kit.tar.gz" download>Download the starter kit</a>
+</header>
+
+<div class="content-grid">
+  <article class="prose">
+    <section class="step" id="prepare">
+      <h2>Start with the verified kit</h2>
+      <p>You need Node, npm, and a terminal with <code>tar</code>, <code>shasum</code> and <code>patch</code>. The first dependency install needs access to the npm registry or an existing cache. Use a new folder so the generated project has room to live beside the kit.</p>
+      <p>This workflow uses a bundled engine archive. The registry package named <code>react-game</code> belongs to another project; do not install it for this guide.</p>
+      <div class="code-heading"><span>After downloading</span><button type="button" data-copy="unpack-command" aria-label="Copy kit extraction commands">Copy</button></div>
+      <pre class="code-block" tabindex="0" id="unpack-command"><code>shasum -a 256 react-game-demo-kit.tar.gz
+tar -xzf react-game-demo-kit.tar.gz
+cd react-game-demo-kit
+shasum -a 256 -c SHA256SUMS</code></pre>
+      <details>
+        <summary>Check the download identity</summary>
+        <p>The archive is 157,823 bytes. The first command should print this SHA256:</p>
+        <pre class="code-block"><code>424f8bc3ed9f749e999f2d9135eab4042e4dfaa709978eff5217cb18010f1a97</code></pre>
+        <p>The final command checks the files inside the kit. A matching hash verifies integrity, not whether you trust the software.</p>
+      </details>
+    </section>
+
+    <section class="step" id="agent">
+      <h2>Bring your coding agent</h2>
+      <p>Give your own coding agent the downloaded kit and a new local working folder. Copy this request, then review its changes and play the result yourself. The steps below also work without an agent.</p>
+      <div class="code-heading"><span>One bounded request</span><button type="button" data-copy="agent-prompt" aria-label="Copy coding-agent prompt">Copy</button></div>
+      <pre class="code-block" tabindex="0" id="agent-prompt"><code>Use the supplied React Game demo kit and START_HERE.md. Verify SHA256SUMS
+and use the bundled engine archive and lockfile, not the public npm
+react-game package. Create Signal Garden in a new directory with project
+ID pt116-signal-garden. Check, build and play the default six-flower round,
+then stop preview.
+
+Change only goal to 4 and chargeCapacity to 2 in src/garden.config.ts.
+Run check/build, restart preview and verify charge exhaustion, gathering,
+completion and reset. Explain the changed rules and any blocking defects.
+
+Produce and verify both the playable export and editable source handoff
+using the guide. Report exact output paths, checks, observed behavior and
+any failures or missing access honestly. Keep the work local; do not publish.</code></pre>
+      <p>Expect a running four-flower game with two light charges, a verified playable export in <code>garden-web</code>, and verified editable source in <code>garden-source</code>. A successful build alone does not verify the controls or rules: play through depletion, gathering, completion and reset.</p>
+    </section>
+
+    <section class="step" id="create">
+      <h2>Create the game</h2>
+      <p>Run these commands from <code>react-game-demo-kit</code>. Keep the project ID for this walkthrough: it matches the included lockfile. The engine CLI creates the application; it does not install dependencies for you.</p>
+      <div class="code-heading"><span>Create and install</span><button type="button" data-copy="create-command" aria-label="Copy project creation commands">Copy</button></div>
+      <pre class="code-block" tabindex="0" id="create-command"><code>mkdir ../engine-tool
+tar -xzf engine/react-game.tgz -C ../engine-tool
+node ../engine-tool/package/bin/react-game create ../garden --id pt116-signal-garden --engine-package engine/react-game.tgz
+cp locks/package-lock.json ../garden/package-lock.json
+cd ../garden
+npm ci --ignore-scripts --no-audit --no-fund</code></pre>
+      <p>The new project has a default round of six flowers and unlimited pulses. The archive is copied to <code>garden/vendor</code>, so the application does not depend on an engine source checkout.</p>
+    </section>
+
+    <section class="step" id="change">
+      <h2>Change the rules</h2>
+      <p>Open <code>src/garden.config.ts</code>. Set the two values below. You can make this edit yourself or give the same bounded request to your coding assistant.</p>
+      <div class="code-heading"><span>src/garden.config.ts</span><button type="button" data-copy="recipe-values" aria-label="Copy the recipe values">Copy</button></div>
+      <pre class="code-block" tabindex="0" id="recipe-values"><code>export const gardenRecipeConfig: ProgressionRecipeConfig = {
+  goal: 4,
+  chargeCapacity: 2,
+};</code></pre>
+      <details>
+        <summary>Apply the exact edit with a patch</summary>
+        <p>As an alternative to editing, run this once from <code>garden</code>. Do not apply it after making the edit yourself.</p>
+        <pre class="code-block"><code>patch -p0 &lt; ../react-game-demo-kit/changes/charged-garden.patch</code></pre>
+      </details>
+    </section>
+
+    <section class="step" id="run">
+      <h2>Build it. Play the change.</h2>
+      <div class="code-heading"><span>From garden</span><button type="button" data-copy="run-command" aria-label="Copy check build and preview commands">Copy</button></div>
+      <pre class="code-block" tabindex="0" id="run-command"><code>npm run check
+npm run build
+npm run preview -- --port 4230</code></pre>
+      <p>Open the local URL printed by preview. Pulse twice to spend both light charges. Gather light, pulse again, and repeat until all four flowers are awake. Start over to reset the round.</p>
+      <p>For another change, stop preview with <kbd>Ctrl</kbd> + <kbd>C</kbd>, edit the config, then check, build and restart. Preview serves the built game. Reopening starts a fresh round; this example does not save progress.</p>
+      <p>If the port is occupied, choose another unused port. If installation fails, check registry access and your Node/npm versions before changing the lockfile.</p>
+    </section>
+
+    <section class="step" id="handoff">
+      <h2>Keep both kinds of output</h2>
+      <p>Stop preview, then run these commands from <code>garden</code>. Use new destination folders.</p>
+      <div class="code-heading"><span>Export and source handoff</span><button type="button" data-copy="handoff-command" aria-label="Copy export and source handoff commands">Copy</button></div>
+      <pre class="code-block" tabindex="0" id="handoff-command"><code>npm run export -- ../garden-web
+node node_modules/react-game/bin/react-game verify-export ../garden-web
+npm run handoff -- ../garden-source
+node node_modules/react-game/bin/react-game verify-handoff ../garden-source</code></pre>
+      <p><code>garden-web</code> is the playable static output, including a ZIP. <code>garden-source</code> is the editable project with its lockfile, engine archive and integrity inventory. It excludes installed dependencies and built output. The kit's guide includes the recipient's verify/install/build sequence.</p>
+      <p>Preserve the <a href="licenses/LICENSE.txt">React Game license</a> and <a href="licenses/THIRD_PARTY_LICENSES.txt">dependency notices</a> when sharing copies. Exporting a game does not publish it.</p>
+    </section>
+  </article>
+
+  <aside class="side-note" aria-label="Guide navigation and verification">
+    <h2>In this guide</h2>
+    <ul class="link-list">
+      <li><a href="#prepare">Prepare the kit</a></li>
+      <li><a href="#agent">Bring your coding agent</a></li>
+      <li><a href="#create">Create the game</a></li>
+      <li><a href="#change">Change the rules</a></li>
+      <li><a href="#run">Build and play</a></li>
+      <li><a href="#handoff">Export and handoff</a></li>
+    </ul>
+    <h3>What was verified</h3>
+    <p>This exact recipe, source handoff and export were checked on macOS with Node 18.17.1 and npm 10.9.0 using an existing npm cache. Those are recorded versions, not a recommendation to install an older runtime. Other machines and toolchains remain unverified.</p>
+    <p>The kit is a pinned preview snapshot, not a public npm release. Its full dependency versions and hashes are included.</p>
+    <a href="docs.html">Explore the supported APIs</a>
+  </aside>
+</div>
+</div></main>
+  <footer class="site-footer wrap">
+    <div><a class="brand" href="index.html">react<span class="brand-light">game</span></a><p>Small worlds. In your hands.</p></div>
+    <div class="footer-links"><a href="docs.html">Documentation</a><a href="feedback.html">Developer feedback</a><a href="licenses/LICENSE.txt">BUSL-1.1 license</a><a href="licenses/THIRD_PARTY_LICENSES.txt">Third-party notices</a></div>
+    <p class="footer-note">Developer preview. Built with React. Rendered to Canvas.</p>
+  </footer>
+  <p id="copy-status" class="sr-only" role="status" aria-live="polite"></p>
+</body>
+</html>

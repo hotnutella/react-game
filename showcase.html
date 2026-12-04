@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Play Signal Garden and explore the existing Night Port example.">
+  <meta name="theme-color" content="#101b20">
+  <title>Showcase — React Game</title>
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script src="site.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header wrap">
+    <a class="brand" href="index.html" aria-label="React Game home"><img src="assets/mark.svg" width="34" height="34" alt=""><span>react<span class="brand-light">game</span></span></a>
+    <button class="menu-toggle" type="button" aria-controls="navigation" aria-expanded="false">Menu</button>
+    <nav id="navigation" aria-label="Main navigation">
+      <a href="showcase.html" aria-current="page">Showcase</a>
+      <a href="getting-started.html" >Getting started</a>
+      <a href="docs.html" >Docs</a>
+      <a href="feedback.html" >Early access</a>
+      <a class="nav-source" href="https://github.com/hotnutella/react-game">GitHub</a>
+    </nav>
+  </header>
+  <main id="main"><section class="page-intro wrap"><p class="eyebrow">The showcase</p><h1>Play it.<br>Then make it yours.</h1><p class="lede">Small, working examples of React state on a Canvas. Signal Garden is the starting point for the developer walkthrough.</p></section>
+<section class="wrap showcase-section">
+  <div class="demo-heading"><div><h2>Signal Garden</h2><p>A quiet puzzle of light, charges and four sleeping flowers.</p></div><a class="text-link" href="play/signal-garden/web/index.html" target="_blank" rel="noopener">Open full screen</a></div>
+  <div class="game-frame"><iframe src="play/signal-garden/web/index.html" title="Play Signal Garden: spend light charges and gather light to wake four flowers" loading="lazy"></iframe></div>
+  <div class="demo-details"><p><strong>How to play</strong> Send two pulses to spend your light. Gather a charge, then send another pulse. Wake all four flowers; start over for a fresh round.</p><p><strong>What you can change</strong> The flower goal and charge capacity live in one small config file. <a href="getting-started.html">Build this example</a>.</p><p><strong>Interaction</strong> Use a mouse or touch. The Canvas game does not yet provide full keyboard or screen-reader controls. Reopening starts a new round.</p></div>
+  <details class="build-note"><summary>About this preview build</summary><p>This is the verified four-flower/two-charge export. Build <code>f294de92…</code>; the full identity is in <a href="play/signal-garden/artifact.json">the artifact manifest</a>. The kit includes the matching engine snapshot and source workflow. This is a developer preview, not a public npm release.</p></details>
+</section>
+<section class="wrap other-example"><div><p class="eyebrow">Another existing example</p><h2>Night Port</h2><p>Buy supplies, start a timed job and deliver cargo in a small harbor. This separate application explores a persistent production loop.</p><p class="muted">The published game is an earlier Stage 7 build. It is separate from the Garden starter and the later local Workshop configuration exercise.</p></div><a class="button secondary" href="https://react-game-night-port-deniss.fly.dev/" target="_blank" rel="noopener">Play Night Port</a></section>
+<section class="closing compact wrap"><h2>From playing to building.</h2><p>The developer kit gives you the editable workflow behind Signal Garden.</p><a class="button" href="getting-started.html">Get the preview kit</a></section>
+</main>
+  <footer class="site-footer wrap">
+    <div><a class="brand" href="index.html">react<span class="brand-light">game</span></a><p>Small worlds. In your hands.</p></div>
+    <div class="footer-links"><a href="docs.html">Documentation</a><a href="feedback.html">Developer feedback</a><a href="licenses/LICENSE.txt">BUSL-1.1 license</a><a href="licenses/THIRD_PARTY_LICENSES.txt">Third-party notices</a></div>
+    <p class="footer-note">Developer preview. Built with React. Rendered to Canvas.</p>
+  </footer>
+  <p id="copy-status" class="sr-only" role="status" aria-live="polite"></p>
+</body>
+</html>

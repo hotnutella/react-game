@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "format": "react-game-web",
+  "artifactId": "sha256-2b55f6e44b971a0e1012446ce1b53b8ee1d83048cc7cfd59e08bbb3794672755",
+  "build": {
+    "buildId": "sha256-f294de921992b3f91343c6659fc0ec0a1d201d6e80bdb7959c8d6caf99cc9cdd",
+    "mode": "production",
+    "projectId": "pt116-signal-garden",
+    "appVersion": "0.1.0",
+    "engineVersion": "0.1.0"
+  },
+  "files": [
+    {
+      "path": "__react_game__/build-state.json",
+      "size": 327,
+      "sha256": "sha256-b1f997b44bad3ce7fae983ebfcd55e84e982404c99695874462af2bdd4e832ec"
+    },
+    {
+      "path": "assets/flower.svg",
+      "size": 949,
+      "sha256": "sha256-9e5e5378d3c8f4b236ca11415077862cd0a6e95fea296d53b2a46b0306be3fa3"
+    },
+    {
+      "path": "assets/garden.svg",
+      "size": 947,
+      "sha256": "sha256-e44d476cdb5416fd04cdfae18bb7c5fc8bf9279fd774e2c9b0e5a6603a660240"
+    },
+    {
+      "path": "build-info.json",
+      "size": 206,
+      "sha256": "sha256-f7a901a849e3ae417d044df05c760cd66d257c3165fe7605d1cf7b205d1d9376"
+    },
+    {
+      "path": "game.8d5d11b38d43101cd557.js",
+      "size": 192813,
+      "sha256": "sha256-d4a5a6b6b302c20d83e06efa7b45086e91810cb6441fbb379cf82093a10c28ce"
+    },
+    {
+      "path": "game.8d5d11b38d43101cd557.js.LICENSE.txt",
+      "size": 978,
+      "sha256": "sha256-6469ce6748dc3711ecbdedc3625b26d68e7faf910bb879a1b5134f69177ad304"
+    },
+    {
+      "path": "index.html",
+      "size": 534,
+      "sha256": "sha256-2b204472db4d93811df6b3c2a15f47ab7d3357f11531d0374468e63588ff3f7e"
+    }
+  ],
+  "zip": {
+    "path": "game.zip",
+    "size": 197624,
+    "sha256": "sha256-9e77ec64219da1b2ad321e9dc91c07883368145a532de91ac49b6470948144d5"
+  }
+}
