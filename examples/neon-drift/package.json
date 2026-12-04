@@ -1,0 +1,28 @@
+{
+  "name": "neon-drift",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "react-game dev",
+    "check": "react-game check",
+    "build": "react-game build",
+    "preview": "react-game preview",
+    "export": "react-game export .",
+    "handoff": "react-game handoff .",
+    "test": "node --test tests/*.test.cjs"
+  },
+  "dependencies": {
+    "react": "18.3.1",
+    "react-game": "file:vendor/react-game.tgz"
+  },
+  "devDependencies": {
+    "@types/react": "18.3.24",
+    "html-webpack-plugin": "5.6.4",
+    "ts-loader": "9.5.4",
+    "typescript": "5.9.2",
+    "webpack": "5.101.3",
+    "webpack-cli": "5.1.4",
+    "webpack-dev-server": "4.15.2"
+  },
+  "description": "A 120-second arcade showcase built with the public React Game engine"
+}

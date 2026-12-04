@@ -1,0 +1,41 @@
+NEON DRIFT — React Game arcade example
+
+A complete 120-second survival round. The game uses the existing public
+React Game renderer and update hook, not a second game engine. Move with
+WASD/arrows, Space/Shift to dash, P/Escape to pause. On touch, use the left
+stick and right DASH pad. Gold pickups score 25, or 50 while dashing.
+Survive to 120 seconds for a 300-point bonus. Three hull hits end the run.
+
+RUN THE EXACT SOURCE
+1. Extract this folder. Use Node.js 18+ and npm (verified Node 18.17.1/npm 10.9).
+2. npm ci --ignore-scripts --no-audit --no-fund
+3. npm test
+4. npm run build
+5. npm run preview
+6. Open the loopback URL printed by preview; stop it with Ctrl+C.
+7. npm run export -- ./export
+
+The engine is the included vendor/react-game.tgz, resolved by package-lock.json.
+Do not replace it with the unrelated public npm package named react-game.
+Build output is dist/. Export contains a static web/ directory and game.zip.
+Serve over HTTP; file:// is not supported. No account or service is required.
+
+MAKE ONE VISIBLE CHANGE
+Change PLAYER_SPEED in src/config.ts from 220 to 280. Run npm test and
+npm run build. Restart preview before opening the new build. The craft moves
+about 27% farther in the same time; dash speed and round duration are unchanged.
+The focused movement test reads this configured value, rather than a hardcoded
+expected speed. Restore 220 and rebuild for the original shown game.
+
+IDENTITIES AND LIMITS
+The generated dist/build-info.json identifies the engine's production build;
+dist/game-source.json lists SHA256 for the exact source files and engine archive.
+The source-download manifest supplied alongside this folder identifies packaging.
+The actual renderer is Canvas2D, with the current engine update cap of 30Hz.
+No WebGL/60fps, external-player enjoyment or adoption claim is made.
+
+All artwork is original code-native SVG. Sounds are original short procedural
+Web Audio tones, unlocked by Play or another user gesture. Sound can be muted.
+LICENSE.txt retains the project's BUSL-1.1 terms. THIRD_PARTY_LICENSES.txt retains
+React, react-reconciler and scheduler notices. See installed dependencies for
+build-tool notices. No license terms are changed by this example.

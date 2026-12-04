@@ -1,34 +1,29 @@
 <section class="hero wrap">
   <div class="hero-copy">
     <p class="eyebrow"><span class="pill">Developer preview</span> React meets Canvas</p>
-    <h1>Small worlds.<br>Built with <em>React.</em></h1>
-    <p class="hero-lede">Turn JSX, hooks and a little imagination into a playable Canvas game. Start with a working example. Make the rules your own.</p>
-    <div class="actions"><a class="button" href="getting-started.html">Start building</a><a class="button secondary" href="showcase.html">Play the demo</a></div>
-    <p class="hero-note">Your code. Your game rules. Editable source from the start.</p>
+    <h1>Dodge. Dash.<br>Build with <em>React.</em></h1>
+    <p class="hero-lede">Pilot a tiny ship through a growing swarm. Take the risky pickup. Find your escape. Then open the source and change how it plays.</p>
+    <div class="actions"><a class="button" href="showcase.html#neon-drift">Play Neon Drift</a><a class="button secondary" href="showcase.html#arcade-source">Get the game source</a></div>
+    <p class="hero-note">A two-minute arcade built on React Game. Keyboard and touch. No login.</p>
   </div>
-  <div class="hero-world" aria-label="Signal Garden artwork with its editable recipe">
-    <div class="world-label"><span>Signal Garden</span><span>Canvas / React</span></div>
-    <div class="world-orbit orbit-one"></div><div class="world-orbit orbit-two"></div>
-    <img class="hero-flower flower-back" src="assets/flower.svg" width="210" height="210" alt="">
-    <img class="hero-flower flower-front" src="assets/flower.svg" width="300" height="300" alt="A glowing flower from the Signal Garden example">
-    <div class="world-caption"><span class="tiny-label">A small change. A different round.</span><span>Four flowers.<br>Two charges.</span></div>
-    <div class="hero-code"><div class="code-heading"><span>src/garden.config.ts</span><span>TypeScript</span></div><pre><code><span class="syntax-purple">export const</span> gardenRecipeConfig = {
-  goal: <span class="syntax-lime">4</span>,
-  chargeCapacity: <span class="syntax-lime">2</span>,
-};</code></pre></div>
-  </div>
+  <a class="hero-world arcade-world" href="showcase.html#neon-drift" aria-label="Play Neon Drift, the React Game arcade showcase">
+    <div class="world-label"><span>Neon Drift</span><span>Canvas / React</span></div>
+    <img class="arcade-art" src="assets/neon-drift.svg" width="720" height="560" alt="Illustration of a cyan ship dodging pink threats and collecting golden energy">
+    <div class="arcade-caption"><span class="tiny-label">Stay moving. Find your opening.</span><span>120 seconds.<br>Make them count.</span></div>
+    <div class="arcade-badge">Play the arcade <span aria-hidden="true">↗</span></div>
+  </a>
 </section>
-<div class="principles wrap"><span>Familiar React patterns</span><span>Canvas2D rendering</span><span>A working starter</span><span>Source you can change</span></div>
+<div class="principles wrap"><span>Familiar React patterns</span><span>Canvas2D rendering</span><span>Keyboard + touch</span><span>Source you can change</span></div>
 <section class="section wrap">
-  <div class="section-heading"><p class="eyebrow">From an idea to a working loop</p><h2>Keep the creative part<br>in your code.</h2><p>You bring the rules. React Game brings a renderer, game UI components and a practical project workflow.</p></div>
+  <div class="section-heading"><p class="eyebrow">From playing to making</p><h2>The next version<br>is in your hands.</h2><p>React Game connects React components to a Canvas renderer. Your example code owns the movement, collisions, score and sound.</p></div>
   <div class="workflow">
-    <article><span class="workflow-verb">Create</span><h3>Begin with something playable.</h3><p>The CLI gives you Signal Garden, a small Canvas game with source, assets and build commands already connected.</p><a href="getting-started.html">Create your first project</a></article>
-    <article><span class="workflow-verb">Change</span><h3>Give the game your rules.</h3><p>Change the flower goal and light capacity. Use your editor or ask an AI assistant for the same bounded edit.</p><a href="docs.html#examples">Meet the recipe</a></article>
-    <article><span class="workflow-verb">Share</span><h3>Keep both sides of the result.</h3><p>Export the playable web build and a separate editable source handoff with locked dependencies.</p><a href="docs.html#workflow">Explore the delivery tools</a></article>
+    <article><span class="workflow-verb">Play</span><h3>Feel the game first.</h3><p>Move through an arena, dash through danger and collect score while the pressure rises. Every round has a clear end and a quick restart.</p><a href="showcase.html#neon-drift">Enter Neon Drift</a></article>
+    <article><span class="workflow-verb">Change</span><h3>Make one change you can feel.</h3><p>Download this exact arcade with its source and locked dependencies. Increase the ship speed with your editor or a bounded coding-agent instruction.</p><a href="showcase.html#arcade-source">Edit the arcade</a></article>
+    <article><span class="workflow-verb">Learn</span><h3>Start small when you need to.</h3><p>Signal Garden remains the minimal API tutorial: a few buttons, a small recipe and the original step-by-step starter workflow.</p><a href="getting-started.html">Follow the starter tutorial</a></article>
   </div>
 </section>
 <section class="spotlight wrap">
   <div class="spotlight-art" aria-hidden="true"><img src="assets/garden.svg" alt=""><img class="spotlight-flower" src="assets/flower.svg" alt=""></div>
-  <div><p class="eyebrow">Made with React Game</p><h2>A little light.<br>A real game loop.</h2><p>Spend a charge, wake a flower, gather more light. Play Signal Garden, then build the same example locally.</p><a class="button" href="showcase.html">Explore the showcase</a></div>
+  <div><p class="eyebrow">The minimal tutorial</p><h2>A small place<br>to learn the API.</h2><p>Spend a charge, wake a flower, gather more light. Signal Garden keeps the first code change easy to follow.</p><a class="button secondary" href="getting-started.html">Build Signal Garden</a></div>
 </section>
 <section class="closing wrap"><p class="eyebrow">An early, hands-on preview</p><h2>Build something small.<br>Tell us where it gets hard.</h2><p>We’re looking for one independent developer to try the workflow and share what worked, what got in the way, and what they would build next.</p><a class="button secondary" href="feedback.html">Take part in the preview</a></section>
